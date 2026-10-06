@@ -1,13 +1,24 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Separator } from '@/components/ui/separator';
 import { toast } from 'sonner';
 import { authAPI, userAPI, documentAPI } from '@/lib/api-service';
+import { getDocumentFileUrl, getUploadUrl } from '@/lib/media-url';
+import {
+  IMAGE_FILE_ACCEPT,
+  isAllowedImageFile,
+  imageFileTypeError
+} from '@/lib/image-upload';
+import { DocumentsManageModal } from '@/components/documents-manage-modal';
+import {
+  DashboardShell,
+  DashboardPageHeader
+} from '@/components/dashboard-shell';
 import Link from 'next/link';
 import {
   Mail,
@@ -23,69 +34,43 @@ import {
   Pencil,
   Trash2,
   Plus,
-  CheckCircle,
   FileText,
   Briefcase,
   GraduationCap,
   Award,
   Camera,
   Eye,
-  EyeOff,
-  Star,
-  TrendingUp,
   Building,
   Clock,
-  Globe,
   Shield,
   RefreshCw,
   AlertCircle,
-  ArrowRight,
   FileSpreadsheet,
-  ExternalLink
+  ExternalLink,
+  Sparkles,
+  Loader2
 } from 'lucide-react';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger
-} from '@/components/ui/tooltip';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
-  DialogTitle,
-  DialogTrigger
+  DialogTitle
 } from '@/components/ui/dialog';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@/components/ui/alert-dialog';
 
-const DEFAULT_AVATAR = '/avatar-placeholder.png';
+const DEFAULT_AVATAR = '/avatar-placeholder.svg';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
-const getPdsDownloadUrl = (pdsFile: string) => {
-  if (!pdsFile) return '#';
-  const filePath = pdsFile.replace(/^\/+/, '');
-  const baseUrl = API_URL.replace(/\/api$/, '');
-  return `${baseUrl}/${filePath.replace(/\\/g, '/')}`;
-};
-
-export default function ApplicantProfilePage() {
+function ApplicantProfilePageInner() {
   const user = authAPI.getCurrentUser();
+  const searchParams = useSearchParams();
   const [editMode, setEditMode] = useState(false);
   const [profile, setProfile] = useState<any>(null);
   const [avatar, setAvatar] = useState<string>(DEFAULT_AVATAR);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(true);
   const [documents, setDocuments] = useState<any[]>([]);
+  const [showDocsModal, setShowDocsModal] = useState(false);
   const [experience, setExperience] = useState<any[]>([]);
   const [showExpModal, setShowExpModal] = useState(false);
   const [editingExp, setEditingExp] = useState<any | null>(null);
@@ -117,17 +102,21 @@ export default function ApplicantProfilePage() {
     date: ''
   });
 
-  const pdsInputRef = useRef<HTMLInputElement>(null);
-  const [pdsFile, setPdsFile] = useState<File | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [fillingFromResume, setFillingFromResume] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get('manageDocs') === '1') {
+      setShowDocsModal(true);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     async function fetchProfile() {
-      if (!user?.id) return;
+      if (!authAPI.isAuthenticated()) return;
       setLoading(true);
       try {
         const [profileData, documentsData] = await Promise.all([
-          userAPI.getUserById(user.id),
+          userAPI.getProfile(),
           documentAPI.getMyDocuments()
         ]);
 
@@ -138,10 +127,7 @@ export default function ApplicantProfilePage() {
           if (profileData.profilePicture.startsWith('data:image')) {
             setAvatar(profileData.profilePicture);
           } else {
-            // It's a file path, construct full URL
-            const baseUrl = API_URL.replace(/\/api$/, '');
-            const picturePath = profileData.profilePicture.replace(/^\\+/, '').replace(/\\/g, '/');
-            setAvatar(`${baseUrl}/${picturePath}`);
+            setAvatar(getUploadUrl(profileData.profilePicture));
           }
         } else {
           setAvatar(DEFAULT_AVATAR);
@@ -158,6 +144,24 @@ export default function ApplicantProfilePage() {
             : []
         );
         setDocuments(documentsData || []);
+
+        // Keep local session user in sync (Google accounts may lack fields)
+        try {
+          const stored = authAPI.getCurrentUser() || {};
+          const merged = {
+            ...stored,
+            id: profileData._id || profileData.id || stored.id,
+            email: profileData.email || stored.email,
+            role: profileData.role || stored.role,
+            firstName: profileData.firstName || stored.firstName,
+            lastName: profileData.lastName || stored.lastName,
+            profilePicture: profileData.profilePicture || stored.profilePicture
+          };
+          localStorage.setItem('user', JSON.stringify(merged));
+          window.dispatchEvent(new Event('profileUpdated'));
+        } catch {
+          // ignore storage errors
+        }
       } catch (err) {
         toast.error('Failed to load profile');
       } finally {
@@ -165,18 +169,20 @@ export default function ApplicantProfilePage() {
       }
     }
     fetchProfile();
-  }, [user?.id]);
+  }, []);
 
   if (loading || !profile) {
     return (
-      <div className="flex flex-col h-screen bg-gradient-to-br from-slate-50 to-blue-50">
-        <div className="flex items-center justify-center h-full">
-          <div className="flex flex-col items-center gap-4">
-            <RefreshCw className="h-8 w-8 animate-spin text-brand-blue" />
-            <p className="text-gray-600">Loading your profile...</p>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-sm text-muted-foreground">
+              Loading your profile…
+            </p>
           </div>
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
@@ -193,67 +199,102 @@ export default function ApplicantProfilePage() {
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
+      if (!isAllowedImageFile(file)) {
+        toast.error(imageFileTypeError());
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        toast.error('Image must be 5MB or smaller');
+        return;
+      }
       setAvatarFile(file);
-      
-      // Convert to base64 for preview and storage
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAvatar(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      // Local preview only — never send base64 to the API (Firestore 1MB limit)
+      setAvatar(URL.createObjectURL(file));
     }
   };
 
   const handleEdit = () => setEditMode(true);
   const handleCancel = () => {
     setEditMode(false);
-    setAvatar(profile?.profilePicture || DEFAULT_AVATAR);
+    if (profile?.profilePicture) {
+      setAvatar(
+        profile.profilePicture.startsWith('data:image')
+          ? profile.profilePicture
+          : getUploadUrl(profile.profilePicture)
+      );
+    } else {
+      setAvatar(DEFAULT_AVATAR);
+    }
     setAvatarFile(null);
   };
 
   const handleSave = async () => {
     try {
-      // Use the base64 avatar if a new file was selected
-      const profilePicture = avatarFile ? avatar : profile.profilePicture;
-      
+      let nextPicture = profile.profilePicture;
+
+      if (avatarFile) {
+        const uploaded = await userAPI.uploadProfilePicture(avatarFile);
+        nextPicture = uploaded.profilePicture;
+      }
+
       const updatePayload: any = {
         firstName: profile.firstName,
         lastName: profile.lastName,
         phoneNumber: profile.phoneNumber,
-        address: profile.address,
         gender: profile.gender,
         dob: profile.dob,
-        summary: profile.summary,
-        profilePicture
+        summary: profile.summary
       };
-      const updated = await userAPI.updateProfile(updatePayload);
-      setProfile(updated);
-      
-      // Update avatar display with the new profile picture
-      if (updated.profilePicture) {
-        setAvatar(updated.profilePicture);
+      // Only send address when it is a proper object (API validates .isObject())
+      if (profile.address && typeof profile.address === 'object') {
+        updatePayload.address = profile.address;
       }
-      
-      // Update localStorage so sidebar reflects changes immediately
+      // Drop empty strings so express-validator `.optional()` skips them
+      Object.keys(updatePayload).forEach(key => {
+        if (updatePayload[key] === '' || updatePayload[key] == null) {
+          delete updatePayload[key];
+        }
+      });
+      const updated = await userAPI.updateProfile(updatePayload);
+      const merged = {
+        ...updated,
+        profilePicture: nextPicture || updated.profilePicture
+      };
+      setProfile(merged);
+
+      if (merged.profilePicture) {
+        setAvatar(
+          merged.profilePicture.startsWith('data:image')
+            ? merged.profilePicture
+            : getUploadUrl(merged.profilePicture)
+        );
+      } else {
+        setAvatar(DEFAULT_AVATAR);
+      }
+
       const currentUser = authAPI.getCurrentUser();
       if (currentUser) {
         const updatedUser = {
           ...currentUser,
-          firstName: updated.firstName,
-          lastName: updated.lastName,
-          profilePicture: updated.profilePicture
+          firstName: merged.firstName,
+          lastName: merged.lastName,
+          profilePicture: merged.profilePicture
         };
         localStorage.setItem('user', JSON.stringify(updatedUser));
-        
-        // Dispatch custom event to notify sidebar of profile update
         window.dispatchEvent(new Event('profileUpdated'));
       }
-      
+
       setEditMode(false);
       setAvatarFile(null);
       toast.success('Profile updated successfully!');
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to update profile.');
+      const data = err?.response?.data;
+      const validationMsg = Array.isArray(data?.errors)
+        ? data.errors.map((e: any) => e.msg).filter(Boolean).join(' ')
+        : null;
+      toast.error(
+        validationMsg || data?.message || 'Failed to update profile.'
+      );
     }
   };
 
@@ -266,7 +307,42 @@ export default function ApplicantProfilePage() {
 
   // Calculate profile completion percentage based on uploaded documents
   const hasPDS = documents.some(doc => doc.type === 'pds');
-  const hasResume = documents.some(doc => doc.type === 'resume');
+  const resumeDoc = documents.find(doc => doc.type === 'resume');
+  const hasResume = !!resumeDoc;
+  const pdsDoc = documents.find(doc => doc.type === 'pds');
+  const otherDocs = documents.filter(
+    doc => !['pds', 'resume'].includes(doc.type)
+  );
+
+  const handleAutoFillFromResume = async () => {
+    if (!resumeDoc?._id && !resumeDoc?.id) {
+      toast.error('Upload a resume first from Manage Documents.');
+      return;
+    }
+    setFillingFromResume(true);
+    try {
+      const docId = resumeDoc._id || resumeDoc.id;
+      const result = await documentAPI.applyResumeToProfile(docId);
+      const filled = result.profile || {};
+      if (filled.summary != null) {
+        setProfile((prev: any) => ({ ...prev, summary: filled.summary }));
+      }
+      if (Array.isArray(filled.experience)) setExperience(filled.experience);
+      if (Array.isArray(filled.education)) setEducation(filled.education);
+      if (Array.isArray(filled.certification))
+        setCertification(filled.certification);
+      toast.success(
+        'Profile filled from your resume (summary, experience, education, certifications).'
+      );
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message ||
+          'Could not auto-fill from resume. Re-upload a text-based PDF.'
+      );
+    } finally {
+      setFillingFromResume(false);
+    }
+  };
 
   const profileFields = [
     profile.firstName,
@@ -331,6 +407,17 @@ export default function ApplicantProfilePage() {
     setEditingExp(null);
   };
 
+  const handleExpDelete = async (idx: number) => {
+    const newExp = experience.filter((_, i) => i !== idx);
+    try {
+      const updated = await userAPI.updateProfile({ experience: newExp });
+      setExperience(updated.experience || []);
+      toast.success('Experience removed');
+    } catch (err) {
+      toast.error('Failed to remove experience');
+    }
+  };
+
   // Education handlers
   const openAddEdu = () => {
     setEditingEdu(null);
@@ -364,6 +451,17 @@ export default function ApplicantProfilePage() {
     }
     setShowEduModal(false);
     setEditingEdu(null);
+  };
+
+  const handleEduDelete = async (idx: number) => {
+    const newEdu = education.filter((_, i) => i !== idx);
+    try {
+      const updated = await userAPI.updateProfile({ education: newEdu });
+      setEducation(updated.education || []);
+      toast.success('Education removed');
+    } catch (err) {
+      toast.error('Failed to remove education');
+    }
   };
 
   // Certification handlers
@@ -401,114 +499,70 @@ export default function ApplicantProfilePage() {
     setEditingCert(null);
   };
 
-  // PDS handlers
-  const handlePdsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setPdsFile(e.target.files[0]);
-    }
-  };
-
-  const handlePdsUpload = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pdsFile) return;
+  const handleCertDelete = async (idx: number) => {
+    const newCert = certification.filter((_, i) => i !== idx);
     try {
-      await userAPI.uploadPds(pdsFile);
-      toast.success('PDS uploaded successfully!');
-      setPdsFile(null);
-      if (pdsInputRef.current) pdsInputRef.current.value = '';
-      const res = await userAPI.getUserById(user._id);
-      setProfile(res);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to upload PDS.');
+      const updated = await userAPI.updateProfile({ certification: newCert });
+      setCertification(updated.certification || []);
+      toast.success('Certification removed');
+    } catch (err) {
+      toast.error('Failed to remove certification');
     }
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      if (file.type === 'application/pdf') {
-        setPdsFile(file);
-        if (pdsInputRef.current) pdsInputRef.current.value = '';
-      } else {
-        toast.error('Only PDF files are allowed.');
-      }
-    }
-  };
-
-  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(false);
-  };
-
-  const handleRemovePds = () => {
-    setProfile({ ...profile, pdsFile: undefined });
-    toast('PDS removed (frontend only)');
   };
 
   return (
-    <div className="flex flex-col h-screen bg-gradient-to-br from-slate-50 to-blue-50">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200 shadow-sm">
-        <div className="container flex h-16 items-center justify-between px-6">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Profile</h1>
-            <p className="text-sm text-gray-600">
-              Manage your professional profile and information
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            {editMode ? (
-              <>
-                <Button variant="outline" onClick={handleCancel}>
-                  <X className="h-4 w-4 mr-2" />
-                  Cancel
-                </Button>
-                <Button onClick={handleSave}>
-                  <Save className="h-4 w-4 mr-2" />
-                  Save Changes
-                </Button>
-              </>
-            ) : (
-              <Button onClick={handleEdit}>
-                <Edit2 className="h-4 w-4 mr-2" />
-                Edit Profile
+    <DashboardShell>
+      <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <DashboardPageHeader
+          title="Profile"
+          description="Manage your professional profile and information."
+          className="min-w-0 flex-1"
+        />
+        <div className="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto sm:justify-end">
+          {editMode ? (
+            <>
+              <Button
+                variant="outline"
+                className="flex-1 sm:flex-initial"
+                onClick={handleCancel}>
+                <X className="mr-2 h-4 w-4" />
+                Cancel
               </Button>
-            )}
-          </div>
+              <Button className="flex-1 sm:flex-initial" onClick={handleSave}>
+                <Save className="mr-2 h-4 w-4" />
+                Save Changes
+              </Button>
+            </>
+          ) : (
+            <Button className="w-full sm:w-auto" onClick={handleEdit}>
+              <Edit2 className="mr-2 h-4 w-4" />
+              Edit Profile
+            </Button>
+          )}
         </div>
-      </header>
+      </div>
 
-      <main className="flex-1 overflow-auto">
-        <div className="container px-6 py-8">
-          <div className="grid gap-8 lg:grid-cols-3">
+      <div className="grid min-w-0 gap-5 lg:grid-cols-3 lg:gap-6">
             {/* Left Sidebar - Profile Info */}
-            <div className="lg:col-span-1 space-y-6">
+            <div className="order-1 min-w-0 space-y-5 lg:col-span-1 lg:space-y-6">
               {/* Profile Card */}
-              <Card className="border-0 shadow-md">
-                <CardContent className="p-6">
+              <div className="dashboard-surface p-4 md:p-5">
                   <div className="flex flex-col items-center text-center">
                     {/* Avatar */}
                     <div className="relative mb-4">
-                      <div className="w-32 h-32 rounded-full overflow-hidden border-4 border-white shadow-lg bg-gray-100">
+                      <div className="h-24 w-24 overflow-hidden rounded-full border-4 border-background bg-muted shadow-md sm:h-32 sm:w-32">
                         <img
                           src={avatar}
                           alt="Profile"
-                          className="w-full h-full object-cover"
+                          className="h-full w-full object-cover"
                         />
                       </div>
                       {editMode && (
-                        <label className="absolute bottom-0 right-0 bg-brand-blue text-white rounded-full p-3 cursor-pointer shadow-lg hover:bg-blue-600 transition-colors">
-                          <Camera className="h-5 w-5" />
+                        <label className="absolute bottom-0 right-0 cursor-pointer rounded-full bg-primary p-2.5 text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 sm:p-3">
+                          <Camera className="h-4 w-4 sm:h-5 sm:w-5" />
                           <input
                             type="file"
-                            accept="image/*"
+                            accept={IMAGE_FILE_ACCEPT}
                             className="hidden"
                             onChange={handleAvatarChange}
                           />
@@ -517,53 +571,54 @@ export default function ApplicantProfilePage() {
                     </div>
 
                     {/* Name */}
-                    <div className="mb-2">
+                    <div className="mb-2 w-full">
                       {editMode ? (
-                        <div className="flex gap-2">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
                           <Input
                             name="firstName"
                             value={profile.firstName || ''}
                             onChange={handleChange}
-                            className="w-32 text-center"
+                            className="text-center sm:w-32"
                             placeholder="First"
                           />
                           <Input
                             name="lastName"
                             value={profile.lastName || ''}
                             onChange={handleChange}
-                            className="w-32 text-center"
+                            className="text-center sm:w-32"
                             placeholder="Last"
                           />
                         </div>
                       ) : (
-                        <h2 className="text-2xl font-bold text-gray-900">
+                        <h2 className="font-display text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
                           {profile.firstName} {profile.lastName}
                         </h2>
                       )}
                     </div>
 
                     {/* Role */}
-                    <Badge variant="secondary" className="mb-4">
+                    <Badge variant="secondary" className="mb-4 capitalize">
                       {profile.role || 'Applicant'}
                     </Badge>
 
                     {/* Profile Completion */}
-                    <div className="w-full mb-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-sm font-medium text-gray-700">
+                    <div className="mb-2 w-full">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-sm font-medium text-foreground">
                           Profile Completion
                         </span>
-                        <span className="text-sm text-gray-500">
+                        <span className="text-sm text-muted-foreground">
                           {completionPercentage}%
                         </span>
                       </div>
                       <Progress value={completionPercentage} className="h-2" />
                       {completionPercentage < 100 && (
-                        <div className="mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                        <div className="mt-3 rounded-xl border border-primary/20 bg-primary/5 p-3">
                           <div className="flex items-start gap-2">
-                            <AlertCircle className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
-                            <p className="text-xs text-blue-800">
-                              Complete your profile to improve job matches and increase your chances of being hired!
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                            <p className="text-left text-xs text-muted-foreground">
+                              Complete your profile to improve job matches and
+                              increase your chances of being hired!
                             </p>
                           </div>
                         </div>
@@ -572,43 +627,43 @@ export default function ApplicantProfilePage() {
                   </div>
 
                   {/* Contact Info */}
-                  <Separator className="my-6" />
+                  <Separator className="my-5" />
                   <div className="space-y-3">
-                    <div className="flex items-center gap-3">
-                      <Mail className="h-4 w-4 text-gray-400" />
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Mail className="h-4 w-4 shrink-0 text-muted-foreground" />
                       {editMode ? (
                         <Input
                           name="email"
                           value={profile.email || ''}
                           onChange={handleChange}
-                          className="flex-1"
+                          className="min-w-0 flex-1"
                         />
                       ) : (
-                        <span className="text-sm text-gray-600">
+                        <span className="min-w-0 truncate text-sm text-muted-foreground">
                           {profile.email}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-3">
-                      <Phone className="h-4 w-4 text-gray-400" />
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Phone className="h-4 w-4 shrink-0 text-muted-foreground" />
                       {editMode ? (
                         <Input
                           name="phoneNumber"
                           value={profile.phoneNumber || ''}
                           onChange={handleChange}
-                          className="flex-1"
+                          className="min-w-0 flex-1"
                           placeholder="Phone number"
                         />
                       ) : (
-                        <span className="text-sm text-gray-600">
+                        <span className="min-w-0 truncate text-sm text-muted-foreground">
                           {profile.phoneNumber || (
-                            <span className="text-gray-400">—</span>
+                            <span className="text-muted-foreground/60">—</span>
                           )}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-3">
-                      <MapPin className="h-4 w-4 text-gray-400" />
+                    <div className="flex min-w-0 items-start gap-3">
+                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                       {editMode ? (
                         <Input
                           name="address"
@@ -622,13 +677,13 @@ export default function ApplicantProfilePage() {
                               }
                             })
                           }
-                          className="flex-1"
+                          className="min-w-0 flex-1"
                           placeholder="Address"
                         />
                       ) : (
-                        <span className="text-sm text-gray-600">
+                        <span className="min-w-0 break-words text-sm text-muted-foreground">
                           {profile.address?.street || (
-                            <span className="text-gray-400">—</span>
+                            <span className="text-muted-foreground/60">—</span>
                           )}
                         </span>
                       )}
@@ -636,35 +691,35 @@ export default function ApplicantProfilePage() {
                   </div>
 
                   {/* Personal Info */}
-                  <Separator className="my-6" />
+                  <Separator className="my-5" />
                   <div className="space-y-3">
-                    <div className="flex items-center gap-3">
-                      <User className="h-4 w-4 text-gray-400" />
-                      <span className="text-sm text-gray-600">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <User className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="text-sm text-muted-foreground">
                         Gender:{' '}
                         {editMode ? (
                           <select
                             name="gender"
                             value={profile.gender || ''}
                             onChange={handleChange}
-                            className="ml-2 border rounded px-2 py-1">
+                            className="ml-1 rounded-md border border-input bg-background px-2 py-1 text-foreground">
                             <option value="">Select</option>
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
                             <option value="Other">Other</option>
                           </select>
                         ) : (
-                          <span className="ml-2">
+                          <span className="ml-1 text-foreground">
                             {profile.gender || (
-                              <span className="text-gray-400">—</span>
+                              <span className="text-muted-foreground/60">—</span>
                             )}
                           </span>
                         )}
                       </span>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <Calendar className="h-4 w-4 text-gray-400" />
-                      <span className="text-sm text-gray-600">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Calendar className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="text-sm text-muted-foreground">
                         Birthday:{' '}
                         {editMode ? (
                           <Input
@@ -672,17 +727,17 @@ export default function ApplicantProfilePage() {
                             type="date"
                             value={profile.dob ? profile.dob.slice(0, 10) : ''}
                             onChange={handleChange}
-                            className="ml-2 w-32"
+                            className="ml-1 mt-1 w-full max-w-[11rem] sm:ml-2 sm:mt-0 sm:inline-flex"
                           />
                         ) : (
-                          <span className="ml-2">
+                          <span className="ml-1 text-foreground">
                             {profile.dob ? (
                               new Date(profile.dob).toLocaleDateString()
                             ) : (
-                              <span className="text-gray-400">—</span>
+                              <span className="text-muted-foreground/60">—</span>
                             )}
                             {profile.dob && (
-                              <span className="ml-2 text-xs text-gray-400">
+                              <span className="ml-2 text-xs text-muted-foreground">
                                 ({age} years old)
                               </span>
                             )}
@@ -691,249 +746,350 @@ export default function ApplicantProfilePage() {
                       </span>
                     </div>
                   </div>
-                </CardContent>
-              </Card>
+              </div>
 
               {/* Documents Card */}
-              <Card className="border-0 shadow-md">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-lg">Documents</CardTitle>
-                    <Button variant="outline" size="sm" asChild>
-                      <Link href="/dashboard/applicant/documents">
-                        <Upload className="h-4 w-4 mr-2" />
-                        Manage
-                      </Link>
+              <div className="dashboard-surface p-4 md:p-5">
+                  <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <h2 className="text-base font-semibold text-foreground">
+                      Documents &amp; ATS
+                    </h2>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full sm:w-auto"
+                      onClick={() => setShowDocsModal(true)}>
+                      <Upload className="mr-2 h-4 w-4" />
+                      Manage
                     </Button>
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {/* Document Status Alert */}
-                  <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                    <div className="flex items-start gap-3">
-                      <AlertCircle className="h-5 w-5 text-blue-600 mt-0.5" />
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-blue-900 mb-1">
-                          Upload Required Documents
-                        </p>
-                        <p className="text-xs text-blue-700 mb-3">
-                          You need to upload both PDS and Resume to apply for
-                          jobs. Government jobs require PDS, while private
-                          sector jobs require Resume/CV.
-                        </p>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          asChild
-                          className="bg-white">
-                          <Link href="/dashboard/applicant/documents">
-                            <ArrowRight className="h-3 w-3 mr-2" />
-                            Go to Documents Page
-                          </Link>
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* PDS Templates */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between mb-2">
-                      <p className="text-sm font-semibold text-gray-700">
-                        PDS Templates
-                      </p>
-                      <Button variant="outline" size="sm" asChild>
-                        <Link href="/dashboard/applicant/pds-template">
-                          View All
-                          <ExternalLink className="h-3 w-3 ml-2" />
-                        </Link>
-                      </Button>
-                    </div>
-
-                    {/* PDF Version */}
-                    <div className="flex items-center justify-between p-3 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <FileText className="h-5 w-5 text-red-600" />
+                <div className="space-y-4">
+                  {!(hasPDS && hasResume) && (
+                    <div className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3">
+                      <div className="flex gap-2">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                         <div>
-                          <p className="font-medium text-sm text-gray-900">
-                            PDF Version
+                          <p className="text-sm font-medium text-amber-900">
+                            {!hasPDS && !hasResume
+                              ? 'Upload PDS and Resume'
+                              : !hasPDS
+                                ? 'PDS still missing'
+                                : 'Resume still missing'}
                           </p>
-                          <p className="text-xs text-gray-500">
-                            CS Form 212 (2017)
+                          <p className="mt-0.5 text-xs text-amber-800">
+                            Government jobs need PDS; private employers need a
+                            Resume/CV. Use Manage to upload and run ATS analysis.
                           </p>
                         </div>
                       </div>
-                      <Button variant="outline" size="sm" asChild>
+                    </div>
+                  )}
+
+                  {/* Uploaded docs */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Uploaded
+                    </p>
+                    {[
+                      {
+                        key: 'pds',
+                        label: 'Personal Data Sheet',
+                        sub: 'Government applications',
+                        doc: pdsDoc
+                      },
+                      {
+                        key: 'resume',
+                        label: 'Resume / CV',
+                        sub: 'Private sector + ATS',
+                        doc: resumeDoc
+                      }
+                    ].map(item => (
+                      <div
+                        key={item.key}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 ${
+                          item.doc
+                            ? 'border-emerald-200 bg-emerald-50/80'
+                            : 'border-dashed border-border bg-muted/40'
+                        }`}>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <FileText
+                            className={`h-4 w-4 shrink-0 ${
+                              item.doc ? 'text-emerald-600' : 'text-muted-foreground'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-foreground">
+                              {item.doc?.title || item.label}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {item.doc
+                                ? `Uploaded ${
+                                    item.doc.createdAt
+                                      ? new Date(
+                                          item.doc.createdAt
+                                        ).toLocaleDateString()
+                                      : ''
+                                  }`
+                                : item.sub}
+                            </p>
+                          </div>
+                        </div>
+                        {item.doc ? (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">
+                              Ready
+                            </Badge>
+                            <Button size="sm" variant="ghost" asChild>
+                              <a
+                                href={getDocumentFileUrl(
+                                  item.doc._id || item.doc.id
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Download">
+                                <Download className="h-3.5 w-3.5" />
+                              </a>
+                            </Button>
+                          </div>
+                        ) : (
+                          <Badge
+                            variant="outline"
+                            className="border-amber-300 text-amber-700">
+                            Missing
+                          </Badge>
+                        )}
+                      </div>
+                    ))}
+
+                    {otherDocs.length > 0 &&
+                      otherDocs.map((doc: any) => (
+                        <div
+                          key={doc._id || doc.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium">
+                              {doc.title || 'Other document'}
+                            </p>
+                            <p className="text-[11px] capitalize text-muted-foreground">
+                              {doc.type}
+                            </p>
+                          </div>
+                          <Button size="sm" variant="ghost" asChild>
+                            <a
+                              href={getDocumentFileUrl(doc._id || doc.id)}
+                              target="_blank"
+                              rel="noopener noreferrer">
+                              <Download className="h-3.5 w-3.5" />
+                            </a>
+                          </Button>
+                        </div>
+                      ))}
+                  </div>
+
+                  {/* ATS teaser */}
+                  <div className="rounded-xl border border-primary/15 bg-primary/[0.04] p-3">
+                    <div className="mb-1.5 flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-primary" />
+                      <p className="text-sm font-semibold text-foreground">
+                        ATS analysis
+                      </p>
+                    </div>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      See your ATS score out of 100, keyword coverage, section
+                      completeness, and improvement tips. Open Manage → ATS
+                      Analysis to review the full breakdown or view your
+                      ATS-optimized resume.
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-3 w-full"
+                      onClick={() => setShowDocsModal(true)}
+                      disabled={!hasPDS && !hasResume}>
+                      <Eye className="mr-2 h-3.5 w-3.5" />
+                      Open ATS &amp; uploads
+                    </Button>
+                  </div>
+
+                  {/* PDS Templates */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        PDS templates
+                      </p>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        asChild
+                        className="h-7 shrink-0 px-2">
+                        <Link href="/dashboard/applicant/pds-template">
+                          View all
+                          <ExternalLink className="ml-1 h-3 w-3" />
+                        </Link>
+                      </Button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-red-100 bg-red-50/80 p-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FileText className="h-4 w-4 shrink-0 text-red-600" />
+                        <p className="truncate text-xs font-medium text-foreground">
+                          PDF · CS Form 212 (2017)
+                        </p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 shrink-0"
+                        asChild>
                         <a
                           href="https://lto.gov.ph/wp-content/uploads/2023/11/CS_Form_No._212_Revised-2017_Personal-Data-Sheet.pdf"
                           target="_blank"
                           rel="noopener noreferrer"
                           download>
-                          <Download className="h-4 w-4" />
+                          <Download className="h-3.5 w-3.5" />
                         </a>
                       </Button>
                     </div>
-
-                    {/* Excel Version */}
-                    <div className="flex items-center justify-between p-3 bg-green-50 border border-green-100 rounded-lg hover:bg-green-100 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <FileSpreadsheet className="h-5 w-5 text-green-600" />
-                        <div>
-                          <p className="font-medium text-sm text-gray-900">
-                            Excel Version
-                          </p>
-                          <p className="text-xs text-gray-500">
-                            CS Form 212 (2025)
-                          </p>
-                        </div>
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-green-100 bg-green-50/80 p-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FileSpreadsheet className="h-4 w-4 shrink-0 text-green-600" />
+                        <p className="truncate text-xs font-medium text-foreground">
+                          Excel · CS Form 212 (2025)
+                        </p>
                       </div>
-                      <Button variant="outline" size="sm" asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 shrink-0"
+                        asChild>
                         <a
                           href="https://csc.gov.ph/downloads/category/540-csc-form-212-revised-2025-personal-data-sheet?download=3404:cs-form-no-212-revised-2025-personal-data-sheet"
                           target="_blank"
                           rel="noopener noreferrer"
                           download>
-                          <Download className="h-4 w-4" />
+                          <Download className="h-3.5 w-3.5" />
                         </a>
                       </Button>
                     </div>
                   </div>
+                </div>
+              </div>
 
-                  {/* PDS Upload */}
-                  {/* <form onSubmit={handlePdsUpload} className="space-y-3">
-                    <label className="text-sm font-medium">Upload PDS</label>
-                    <div
-                      className={`border-2 border-dashed rounded-lg p-4 text-center cursor-pointer transition-colors ${
-                        isDragging
-                          ? 'border-brand-blue bg-blue-50'
-                          : 'border-gray-300 bg-white'
-                      }`}
-                      onDrop={handleDrop}
-                      onDragOver={handleDragOver}
-                      onDragLeave={handleDragLeave}
-                      onClick={() => pdsInputRef.current?.click()}>
-                      {pdsFile ? (
-                        <span className="text-brand-blue font-medium">
-                          {pdsFile.name}
-                        </span>
-                      ) : (
-                        <span className="text-gray-500">
-                          Drag & drop PDF here, or{' '}
-                          <span className="underline text-brand-blue">
-                            browse
-                          </span>
-                        </span>
-                      )}
-                      <input
-                        type="file"
-                        accept="application/pdf"
-                        onChange={handlePdsChange}
-                        ref={pdsInputRef}
-                        className="hidden"
-                      />
-                    </div>
-                    <Button
-                      type="submit"
-                      className="w-full"
-                      disabled={!pdsFile}>
-                      Upload PDS
-                    </Button>
-                  </form> */}
-
-                  {/* Uploaded PDS */}
-                  {profile?.pdsFile && (
-                    <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                          <span className="text-sm font-medium text-green-800">
-                            PDS Uploaded
-                          </span>
-                        </div>
-                        <div className="flex gap-1">
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button size="sm" variant="ghost" asChild>
-                                  <a
-                                    href={getPdsDownloadUrl(profile.pdsFile)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    download>
-                                    <Download className="h-4 w-4" />
-                                  </a>
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Download PDS</TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={handleRemovePds}
-                            className="text-red-500 hover:text-red-700">
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+              <DocumentsManageModal
+                open={showDocsModal}
+                onOpenChange={setShowDocsModal}
+                documents={documents}
+                onDocumentsChange={setDocuments}
+                onProfileMaybeUpdated={async () => {
+                  try {
+                    const profileData = await userAPI.getProfile();
+                    setProfile(profileData);
+                    setExperience(
+                      Array.isArray(profileData.experience)
+                        ? profileData.experience
+                        : []
+                    );
+                    setEducation(
+                      Array.isArray(profileData.education)
+                        ? profileData.education
+                        : []
+                    );
+                    setCertification(
+                      Array.isArray(profileData.certification)
+                        ? profileData.certification
+                        : []
+                    );
+                  } catch {
+                    /* ignore refresh errors */
+                  }
+                }}
+              />
             </div>
 
             {/* Main Content */}
-            <div className="lg:col-span-2 space-y-6">
+            <div className="order-2 min-w-0 space-y-5 lg:col-span-2 lg:space-y-6">
+              {hasResume && (
+                <div className="dashboard-surface border-primary/20 bg-secondary/40 p-4 md:p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3">
+                      <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                      <div>
+                        <p className="text-sm font-medium text-foreground">
+                          Auto-fill from your resume
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Use AI to populate work experience, education,
+                          certifications, and summary from your uploaded
+                          Resume/CV.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      onClick={handleAutoFillFromResume}
+                      disabled={fillingFromResume}
+                      className="cta-primary w-full shrink-0 sm:w-auto">
+                      {fillingFromResume ? (
+                        <>
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          Filling…
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="mr-2 h-4 w-4" />
+                          Fill profile with AI
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               {/* Professional Summary */}
-              <Card className="border-0 shadow-md">
-                <CardHeader>
-                  <CardTitle className="text-xl flex items-center gap-2">
-                    <User className="h-5 w-5 text-brand-blue" />
-                    Professional Summary
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
+              <div className="dashboard-surface p-4 md:p-5">
+                <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground md:text-lg">
+                  <User className="h-5 w-5 text-primary" />
+                  Professional Summary
+                </h2>
                   {editMode ? (
                     <textarea
                       name="summary"
                       value={profile.summary || ''}
                       onChange={handleTextAreaChange}
-                      className="w-full border rounded-lg p-3 min-h-[120px] resize-none focus:ring-2 focus:ring-brand-blue focus:border-transparent"
+                      className="min-h-[120px] w-full resize-none rounded-xl border border-input bg-background p-3 text-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-ring"
                       placeholder="Write a compelling professional summary that highlights your key skills, experience, and career objectives..."
                     />
                   ) : (
-                    <p className="text-gray-600 leading-relaxed">
+                    <p className="text-sm leading-relaxed text-muted-foreground md:text-base">
                       {profile.summary ||
                         'Add a compelling professional summary that highlights your key skills, experience, and career objectives. This will help employers understand your background and goals.'}
                     </p>
                   )}
-                </CardContent>
-              </Card>
+              </div>
 
               {/* Work Experience */}
-              <Card className="border-0 shadow-md">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-xl flex items-center gap-2">
-                      <Briefcase className="h-5 w-5 text-brand-blue" />
+              <div className="dashboard-surface p-4 md:p-5">
+                  <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-foreground md:text-lg">
+                      <Briefcase className="h-5 w-5 text-primary" />
                       Work Experience
-                    </CardTitle>
-                    <Button size="sm" onClick={openAddExp}>
-                      <Plus className="h-4 w-4 mr-2" />
+                    </h2>
+                    <Button
+                      size="sm"
+                      className="w-full sm:w-auto"
+                      onClick={openAddExp}>
+                      <Plus className="mr-2 h-4 w-4" />
                       Add Experience
                     </Button>
                   </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     {experience.length === 0 ? (
-                      <div className="text-center py-8 text-gray-500">
-                        <Briefcase className="h-12 w-12 mx-auto mb-3 text-gray-300" />
-                        <p>No work experience added yet</p>
+                      <div className="py-8 text-center text-muted-foreground">
+                        <Briefcase className="mx-auto mb-3 h-12 w-12 text-muted-foreground/40" />
+                        <p className="text-sm">No work experience added yet</p>
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={openAddExp}
-                          className="mt-2">
+                          className="mt-3">
                           Add Your First Experience
                         </Button>
                       </div>
@@ -941,29 +1097,34 @@ export default function ApplicantProfilePage() {
                       experience.map((exp, i) => (
                         <div
                           key={i}
-                          className="p-4 border border-gray-200 rounded-lg hover:shadow-sm transition-shadow group">
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h3 className="font-semibold text-gray-900">
+                          className="group min-w-0 rounded-xl border border-border/70 p-3 transition-colors hover:bg-muted/30 sm:p-4">
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 overflow-hidden">
+                              <h3 className="break-words font-semibold text-foreground">
                                 {exp.title}
                               </h3>
-                              <div className="flex items-center gap-2 text-sm text-gray-600 mt-1">
-                                <Building className="h-4 w-4" />
-                                <span>{exp.company}</span>
-                                <span>•</span>
-                                <MapPin className="h-4 w-4" />
-                                <span>{exp.location}</span>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+                                <span className="inline-flex items-center gap-1">
+                                  <Building className="h-4 w-4 shrink-0" />
+                                  {exp.company}
+                                </span>
+                                {exp.location ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <MapPin className="h-4 w-4 shrink-0" />
+                                    {exp.location}
+                                  </span>
+                                ) : null}
                               </div>
-                              <div className="flex items-center gap-2 mt-2">
+                              <div className="mt-2 flex flex-wrap items-center gap-2">
                                 <Badge variant="secondary" className="text-xs">
                                   {exp.type}
                                 </Badge>
-                                <span className="text-xs text-gray-500">
+                                <span className="text-xs text-muted-foreground">
                                   {exp.start} - {exp.end}
                                 </span>
                               </div>
                             </div>
-                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="flex shrink-0 gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:transition-opacity">
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -973,10 +1134,8 @@ export default function ApplicantProfilePage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => {
-                                  /* Handle delete */
-                                }}
-                                className="text-red-500 hover:text-red-700">
+                                onClick={() => handleExpDelete(i)}
+                                className="text-destructive hover:text-destructive">
                                 <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
@@ -985,34 +1144,33 @@ export default function ApplicantProfilePage() {
                       ))
                     )}
                   </div>
-                </CardContent>
-              </Card>
+              </div>
 
               {/* Education */}
-              <Card className="border-0 shadow-md">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-xl flex items-center gap-2">
-                      <GraduationCap className="h-5 w-5 text-brand-blue" />
+              <div className="dashboard-surface p-4 md:p-5">
+                  <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-foreground md:text-lg">
+                      <GraduationCap className="h-5 w-5 text-primary" />
                       Education
-                    </CardTitle>
-                    <Button size="sm" onClick={openAddEdu}>
-                      <Plus className="h-4 w-4 mr-2" />
+                    </h2>
+                    <Button
+                      size="sm"
+                      className="w-full sm:w-auto"
+                      onClick={openAddEdu}>
+                      <Plus className="mr-2 h-4 w-4" />
                       Add Education
                     </Button>
                   </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     {education.length === 0 ? (
-                      <div className="text-center py-8 text-gray-500">
-                        <GraduationCap className="h-12 w-12 mx-auto mb-3 text-gray-300" />
-                        <p>No education added yet</p>
+                      <div className="py-8 text-center text-muted-foreground">
+                        <GraduationCap className="mx-auto mb-3 h-12 w-12 text-muted-foreground/40" />
+                        <p className="text-sm">No education added yet</p>
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={openAddEdu}
-                          className="mt-2">
+                          className="mt-3">
                           Add Your Education
                         </Button>
                       </div>
@@ -1020,24 +1178,26 @@ export default function ApplicantProfilePage() {
                       education.map((edu, i) => (
                         <div
                           key={i}
-                          className="p-4 border border-gray-200 rounded-lg hover:shadow-sm transition-shadow group">
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h3 className="font-semibold text-gray-900">
+                          className="group min-w-0 rounded-xl border border-border/70 p-3 transition-colors hover:bg-muted/30 sm:p-4">
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 overflow-hidden">
+                              <h3 className="break-words font-semibold text-foreground">
                                 {edu.degree}
                               </h3>
-                              <div className="flex items-center gap-2 text-sm text-gray-600 mt-1">
-                                <Building className="h-4 w-4" />
-                                <span>{edu.school}</span>
+                              <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                                <Building className="h-4 w-4 shrink-0" />
+                                <span className="min-w-0 break-words">
+                                  {edu.school}
+                                </span>
                               </div>
-                              <div className="flex items-center gap-2 mt-2">
-                                <Clock className="h-4 w-4 text-gray-400" />
-                                <span className="text-xs text-gray-500">
+                              <div className="mt-2 flex items-center gap-2">
+                                <Clock className="h-4 w-4 text-muted-foreground" />
+                                <span className="text-xs text-muted-foreground">
                                   {edu.start} - {edu.end}
                                 </span>
                               </div>
                             </div>
-                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="flex shrink-0 gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:transition-opacity">
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -1047,10 +1207,8 @@ export default function ApplicantProfilePage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => {
-                                  /* Handle delete */
-                                }}
-                                className="text-red-500 hover:text-red-700">
+                                onClick={() => handleEduDelete(i)}
+                                className="text-destructive hover:text-destructive">
                                 <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
@@ -1059,34 +1217,33 @@ export default function ApplicantProfilePage() {
                       ))
                     )}
                   </div>
-                </CardContent>
-              </Card>
+              </div>
 
               {/* Certifications */}
-              <Card className="border-0 shadow-md">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-xl flex items-center gap-2">
-                      <Award className="h-5 w-5 text-brand-blue" />
+              <div className="dashboard-surface p-4 md:p-5">
+                  <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-foreground md:text-lg">
+                      <Award className="h-5 w-5 text-primary" />
                       Certifications
-                    </CardTitle>
-                    <Button size="sm" onClick={openAddCert}>
-                      <Plus className="h-4 w-4 mr-2" />
+                    </h2>
+                    <Button
+                      size="sm"
+                      className="w-full sm:w-auto"
+                      onClick={openAddCert}>
+                      <Plus className="mr-2 h-4 w-4" />
                       Add Certification
                     </Button>
                   </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     {certification.length === 0 ? (
-                      <div className="text-center py-8 text-gray-500">
-                        <Award className="h-12 w-12 mx-auto mb-3 text-gray-300" />
-                        <p>No certifications added yet</p>
+                      <div className="py-8 text-center text-muted-foreground">
+                        <Award className="mx-auto mb-3 h-12 w-12 text-muted-foreground/40" />
+                        <p className="text-sm">No certifications added yet</p>
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={openAddCert}
-                          className="mt-2">
+                          className="mt-3">
                           Add Your First Certification
                         </Button>
                       </div>
@@ -1094,24 +1251,26 @@ export default function ApplicantProfilePage() {
                       certification.map((cert, i) => (
                         <div
                           key={i}
-                          className="p-4 border border-gray-200 rounded-lg hover:shadow-sm transition-shadow group">
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h3 className="font-semibold text-gray-900">
+                          className="group min-w-0 rounded-xl border border-border/70 p-3 transition-colors hover:bg-muted/30 sm:p-4">
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 overflow-hidden">
+                              <h3 className="break-words font-semibold text-foreground">
                                 {cert.name}
                               </h3>
-                              <div className="flex items-center gap-2 text-sm text-gray-600 mt-1">
-                                <Shield className="h-4 w-4" />
-                                <span>{cert.issuer}</span>
+                              <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                                <Shield className="h-4 w-4 shrink-0" />
+                                <span className="min-w-0 break-words">
+                                  {cert.issuer}
+                                </span>
                               </div>
-                              <div className="flex items-center gap-2 mt-2">
-                                <Calendar className="h-4 w-4 text-gray-400" />
-                                <span className="text-xs text-gray-500">
+                              <div className="mt-2 flex items-center gap-2">
+                                <Calendar className="h-4 w-4 text-muted-foreground" />
+                                <span className="text-xs text-muted-foreground">
                                   {cert.date}
                                 </span>
                               </div>
                             </div>
-                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="flex shrink-0 gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:transition-opacity">
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -1121,10 +1280,8 @@ export default function ApplicantProfilePage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => {
-                                  /* Handle delete */
-                                }}
-                                className="text-red-500 hover:text-red-700">
+                                onClick={() => handleCertDelete(i)}
+                                className="text-destructive hover:text-destructive">
                                 <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
@@ -1133,17 +1290,14 @@ export default function ApplicantProfilePage() {
                       ))
                     )}
                   </div>
-                </CardContent>
-              </Card>
+              </div>
             </div>
           </div>
-        </div>
-      </main>
 
       {/* Modals */}
       {/* Experience Modal */}
       <Dialog open={showExpModal} onOpenChange={setShowExpModal}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
               {editingExp ? 'Edit' : 'Add'} Work Experience
@@ -1172,13 +1326,13 @@ export default function ApplicantProfilePage() {
               name="type"
               value={expForm.type}
               onChange={handleExpFormChange}
-              className="w-full border rounded-md p-2">
+              className="w-full rounded-md border border-input bg-background p-2 text-sm">
               <option value="Full Time">Full Time</option>
               <option value="Part Time">Part Time</option>
               <option value="Contract">Contract</option>
               <option value="Internship">Internship</option>
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Input
                 name="start"
                 type="text"
@@ -1195,7 +1349,7 @@ export default function ApplicantProfilePage() {
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={() => setShowExpModal(false)}>
               Cancel
             </Button>
@@ -1206,7 +1360,7 @@ export default function ApplicantProfilePage() {
 
       {/* Education Modal */}
       <Dialog open={showEduModal} onOpenChange={setShowEduModal}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{editingEdu ? 'Edit' : 'Add'} Education</DialogTitle>
           </DialogHeader>
@@ -1223,7 +1377,7 @@ export default function ApplicantProfilePage() {
               onChange={handleEduFormChange}
               placeholder="School"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Input
                 name="start"
                 type="text"
@@ -1240,7 +1394,7 @@ export default function ApplicantProfilePage() {
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={() => setShowEduModal(false)}>
               Cancel
             </Button>
@@ -1251,7 +1405,7 @@ export default function ApplicantProfilePage() {
 
       {/* Certification Modal */}
       <Dialog open={showCertModal} onOpenChange={setShowCertModal}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
               {editingCert ? 'Edit' : 'Add'} Certification
@@ -1278,7 +1432,7 @@ export default function ApplicantProfilePage() {
               placeholder="Date (e.g. 2023)"
             />
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={() => setShowCertModal(false)}>
               Cancel
             </Button>
@@ -1286,6 +1440,26 @@ export default function ApplicantProfilePage() {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </DashboardShell>
+  );
+}
+
+export default function ApplicantProfilePage() {
+  return (
+    <Suspense
+      fallback={
+        <DashboardShell>
+          <div className="flex min-h-[40vh] items-center justify-center">
+            <div className="flex flex-col items-center gap-3">
+              <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+              <p className="text-sm text-muted-foreground">
+                Loading your profile…
+              </p>
+            </div>
+          </div>
+        </DashboardShell>
+      }>
+      <ApplicantProfilePageInner />
+    </Suspense>
   );
 }

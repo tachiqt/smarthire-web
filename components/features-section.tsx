@@ -22,8 +22,8 @@ export function FeaturesSection() {
       icon: Bot,
       title: 'AI-Powered PDS Parsing',
       description:
-        'Automatically extract data from CS Form No. 212 using Google Gemini & OpenAI with OCR support',
-      gradient: 'from-blue-500 to-blue-600',
+        'Automatically extract data from CS Form No. 212 using OpenAI with OCR support',
+      gradient: 'from-primary to-[hsl(192_72%_22%)]',
       bgColor: 'bg-blue-50',
       iconColor: 'text-blue-600'
     },
@@ -32,9 +32,9 @@ export function FeaturesSection() {
       title: 'Intelligent Ranking System',
       description:
         '8-criteria PDS scoring with customizable weights. Transparent, fair, and objective evaluation',
-      gradient: 'from-purple-500 to-purple-600',
-      bgColor: 'bg-purple-50',
-      iconColor: 'text-purple-600'
+      gradient: 'from-primary to-[hsl(192_72%_22%)]',
+      bgColor: 'bg-secondary',
+      iconColor: 'text-primary'
     },
     {
       icon: TrendingUp,
@@ -116,9 +116,9 @@ export function FeaturesSection() {
       <div className="container relative px-4 md:px-6">
         <div className="flex flex-col items-center justify-center space-y-6 text-center mb-20">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
+            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
               <Sparkles className="h-4 w-4" />
-              Why Choose InteliHire
+              Why Choose SmartHire Hub
             </div>
             <h2 className="text-4xl font-bold tracking-tight sm:text-5xl md:text-6xl bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
               Powerful Features
@@ -174,7 +174,7 @@ export function FeaturesSection() {
         {/* Bottom CTA */}
         <div className="mt-20 text-center">
           <Link href="/features">
-            <div className="inline-flex items-center gap-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 cursor-pointer">
+            <div className="inline-flex items-center gap-3 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 cursor-pointer">
               <Sparkles className="h-5 w-5" />
               Explore All Features
               <ArrowRight className="h-5 w-5" />

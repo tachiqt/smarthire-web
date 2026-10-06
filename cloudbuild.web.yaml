@@ -1,0 +1,67 @@
+# Cloud Build — SmartHire Web → Artifact Registry + Cloud Run
+# Run from IntelliHire-Client root:
+#   gcloud builds submit --config=cloudbuild.web.yaml \
+#     --substitutions=_REGION=asia-southeast1,_API_URL=https://YOUR_API.run.app,_APP_URL=https://YOUR_WEB.run.app
+#
+# NEXT_PUBLIC_* must be build-args (baked into the Next.js bundle).
+
+substitutions:
+  _REGION: asia-southeast1
+  _REPO: smarthire
+  _SERVICE: smarthire-web
+  _API_URL: https://localhost:5000
+  _APP_URL: https://localhost:3000
+  _GOOGLE_CLIENT_ID: ''
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --build-arg
+      - NEXT_PUBLIC_API_URL=${_API_URL}/api
+      - --build-arg
+      - NEXT_PUBLIC_API_BASE_URL=${_API_URL}
+      - --build-arg
+      - NEXT_PUBLIC_APP_URL=${_APP_URL}
+      - --build-arg
+      - NEXT_PUBLIC_GOOGLE_CLIENT_ID=${_GOOGLE_CLIENT_ID}
+      - --build-arg
+      - BACKEND_URL=${_API_URL}
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --port=3000
+      - --memory=1Gi
+      - --cpu=1
+      - --timeout=300
+      - --set-env-vars=NODE_ENV=production
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest
+
+options:
+  logging: CLOUD_LOGGING_ONLY

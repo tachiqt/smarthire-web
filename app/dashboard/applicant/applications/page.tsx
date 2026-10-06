@@ -3,6 +3,8 @@ import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { applicationAPI } from '@/lib/api-service';
+import { getDocumentFileUrl } from '@/lib/media-url';
+import { CompanyLogo } from '@/components/company-logo';
 import {
   Briefcase,
   Building,
@@ -17,7 +19,6 @@ import {
   Table as TableIcon,
   LayoutGrid,
   MapPin,
-  Filter,
   Download,
   Eye,
   MoreHorizontal,
@@ -55,6 +56,11 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 const PAGE_SIZE_OPTIONS = [5, 10, 20];
 
@@ -77,8 +83,8 @@ function StatusBadge({ status }: { status: string }) {
     },
     interview: {
       label: 'Interview',
-      color: 'text-purple-700',
-      bgColor: 'bg-purple-50 border-purple-200',
+      color: 'text-primary',
+      bgColor: 'bg-secondary border-border',
       icon: <Calendar className="h-4 w-4" />
     },
     offered: {
@@ -195,12 +201,11 @@ export default function ApplicantApplicationsPage() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [statusFilter, setStatusFilter] = useState('');
-  const [companyFilter, setCompanyFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [companyFilter, setCompanyFilter] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [search, setSearch] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [exportingPDF, setExportingPDF] = useState(false);
   const [printingPDF, setPrintingPDF] = useState(false);
@@ -273,8 +278,17 @@ export default function ApplicantApplicationsPage() {
   // Filtered, searched, and sorted applications
   const filteredApps = useMemo(() => {
     return applications.filter(app => {
-      if (statusFilter && app.status !== statusFilter) return false;
-      if (companyFilter && app.jobId?.companyId?._id !== companyFilter)
+      if (
+        statusFilter &&
+        statusFilter !== 'all' &&
+        app.status !== statusFilter
+      )
+        return false;
+      if (
+        companyFilter &&
+        companyFilter !== 'all' &&
+        app.jobId?.companyId?._id !== companyFilter
+      )
         return false;
       if (dateFrom && new Date(app.createdAt) < new Date(dateFrom))
         return false;
@@ -330,7 +344,7 @@ export default function ApplicantApplicationsPage() {
 
   // Status options
   const STATUS_OPTIONS = [
-    { value: '', label: 'All Statuses' },
+    { value: 'all', label: 'All Statuses' },
     { value: 'applied', label: 'Applied' },
     { value: 'screening', label: 'Screening' },
     { value: 'interview', label: 'Interview' },
@@ -354,7 +368,7 @@ export default function ApplicantApplicationsPage() {
       const pdf = new PDFReportGenerator('portrait');
 
       // Add header
-      pdf.addHeader({
+      await pdf.addHeader({
         title: 'My Job Applications Report',
         subtitle: 'Complete overview of your job application history',
         reportType: 'Applicant Report',
@@ -430,7 +444,7 @@ export default function ApplicantApplicationsPage() {
       const pdf = new PDFReportGenerator('portrait');
 
       // Add header
-      pdf.addHeader({
+      await pdf.addHeader({
         title: 'My Job Applications Report',
         subtitle: 'Complete overview of your job application history',
         reportType: 'Applicant Report',
@@ -557,506 +571,378 @@ export default function ApplicantApplicationsPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        {/* Background Blobs */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
-          <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '4s' }}></div>
-        </div>
-        <div className="flex items-center justify-center h-full relative z-10">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">
-              Loading your applications...
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-sm text-muted-foreground">
+              Loading your applications…
             </p>
           </div>
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   if (applications.length === 0) {
     return (
-      <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        {/* Background Blobs */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
-          <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '4s' }}></div>
-        </div>
-        <div className="flex flex-col items-center justify-center h-full relative z-10">
-          <div className="text-center space-y-4 bg-white/80 backdrop-blur-xl rounded-3xl p-12 shadow-2xl border border-white/50">
-            <div className="flex h-24 w-24 mx-auto items-center justify-center rounded-full bg-gradient-to-br from-blue-100 to-blue-200">
-              <FileText className="h-12 w-12 text-blue-600" />
-            </div>
-            <h2 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-              No Applications Yet
-            </h2>
-            <p className="text-gray-600 max-w-md">
-              You haven't applied to any jobs yet. Start your job search journey
-              today!
-            </p>
-            <div className="flex gap-3 justify-center pt-4">
-              <Button
-                asChild
-                className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
-                <Link href="/jobs" className="flex items-center gap-2">
-                  <Search className="h-4 w-4" />
-                  Browse Jobs
-                </Link>
-              </Button>
-              <Button
-                variant="outline"
-                asChild
-                className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
-                <Link
-                  href="/dashboard/applicant/profile"
-                  className="flex items-center gap-2">
-                  <Eye className="h-4 w-4" />
-                  Complete Profile
-                </Link>
-              </Button>
-            </div>
+      <DashboardShell>
+        <DashboardPageHeader
+          title="My Applications"
+          description="Track and manage your job applications."
+        />
+        <div className="dashboard-surface flex flex-col items-center justify-center px-6 py-16 text-center">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-primary/10">
+            <FileText className="h-7 w-7 text-primary" />
           </div>
+          <h2 className="text-lg font-semibold text-foreground">
+            No applications yet
+          </h2>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">
+            You haven&apos;t applied to any jobs yet. Browse openings from the
+            Jobs tab to get started.
+          </p>
+          <Button asChild variant="outline" className="mt-5">
+            <Link href="/dashboard/applicant/profile">
+              <Eye className="mr-2 h-4 w-4" />
+              Complete profile
+            </Link>
+          </Button>
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-20 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Briefcase className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                My Applications
-              </h1>
-              <p className="text-sm text-gray-600">
-                Track and manage your job applications
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowFilters(!showFilters)}
-              className="bg-white/60 backdrop-blur-sm border border-white/50 hover:bg-white/80">
-              <Filter className="h-4 w-4 mr-2" />
-              Filters {showFilters && '✓'}
-            </Button>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="My Applications"
+        description="Track and manage your job applications."
+      />
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <DashboardStatCard
+          label="Total applications"
+          value={stats.total}
+          hint="All time"
+          icon={Briefcase}
+        />
+        <DashboardStatCard
+          label="In progress"
+          value={stats.applied + stats.screening}
+          hint="Under review"
+          icon={Clock}
+        />
+        <DashboardStatCard
+          label="Interviews"
+          value={stats.interview + stats.offered}
+          hint="Active opportunities"
+          icon={Calendar}
+        />
+      </div>
+
+      <div className="dashboard-surface space-y-4 p-4 md:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-sm font-semibold text-foreground">
+            Filters & search
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               size="sm"
               onClick={printApplicationsReport}
-              disabled={printingPDF || applications.length === 0}
-              className="bg-white/60 backdrop-blur-sm border border-white/50 hover:bg-white/80">
+              disabled={printingPDF || applications.length === 0}>
               {printingPDF ? (
-                <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
               ) : (
-                <Printer className="h-4 w-4 mr-2" />
+                <Printer className="mr-2 h-4 w-4" />
               )}
-              {printingPDF ? 'Preparing...' : 'Print'}
+              {printingPDF ? 'Preparing…' : 'Print'}
             </Button>
             <Button
               variant="outline"
               size="sm"
               onClick={exportApplicationsReport}
-              disabled={exportingPDF || applications.length === 0}
-              className="bg-white/60 backdrop-blur-sm border border-white/50 hover:bg-white/80">
+              disabled={exportingPDF || applications.length === 0}>
               {exportingPDF ? (
-                <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
               ) : (
-                <Download className="h-4 w-4 mr-2" />
+                <Download className="mr-2 h-4 w-4" />
               )}
-              {exportingPDF ? 'Generating...' : 'Download Report'}
-            </Button>
-            <Button
-              asChild
-              size="sm"
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
-              <Link href="/jobs">
-                <Search className="h-4 w-4 mr-2" />
-                Browse Jobs
-              </Link>
+              {exportingPDF ? 'Generating…' : 'Download report'}
             </Button>
           </div>
         </div>
-      </header>
 
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container px-6 py-8 space-y-8">
-          {/* Stats Cards */}
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Total Applications
-                </CardTitle>
-                <Briefcase className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {stats.total}
-                </div>
-                <p className="text-xs text-blue-600">All time applications</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  In Progress
-                </CardTitle>
-                <Clock className="h-5 w-5 text-yellow-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {stats.applied + stats.screening}
-                </div>
-                <p className="text-xs text-yellow-600">Under review</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Interviews
-                </CardTitle>
-                <Calendar className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {stats.interview + stats.offered}
-                </div>
-                <p className="text-xs text-purple-600">Active opportunities</p>
-              </CardContent>
-            </Card>
-
-          </div>
-
-          {/* Filters */}
-          {showFilters && (
-            <Card className="animate-in slide-in-from-top-2 duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-              <CardHeader>
-                <CardTitle className="text-lg">Filters & Search</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium">Search</label>
-                    <Input
-                      type="text"
-                      value={search}
-                      onChange={e => {
-                        setSearch(e.target.value);
-                        setPage(1);
-                      }}
-                      placeholder="Search job title or company..."
-                      className="w-full"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium">Status</label>
-                    <Select
-                      value={statusFilter}
-                      onValueChange={value => {
-                        setStatusFilter(value);
-                        setPage(1);
-                      }}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="All Statuses" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {STATUS_OPTIONS.map(opt => (
-                          <SelectItem key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium">Company</label>
-                    <Select
-                      value={companyFilter}
-                      onValueChange={value => {
-                        setCompanyFilter(value);
-                        setPage(1);
-                      }}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="All Companies" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="">All Companies</SelectItem>
-                        {companyOptions.map(opt => (
-                          <SelectItem key={opt.id} value={opt.id}>
-                            {opt.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium">Date Range</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        type="date"
-                        value={dateFrom}
-                        onChange={e => {
-                          setDateFrom(e.target.value);
-                          setPage(1);
-                        }}
-                        placeholder="From"
-                      />
-                      <Input
-                        type="date"
-                        value={dateTo}
-                        onChange={e => {
-                          setDateTo(e.target.value);
-                          setPage(1);
-                        }}
-                        placeholder="To"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-4 bg-white/60 backdrop-blur-sm rounded-2xl p-4 shadow-lg border border-white/50">
-            <div className="flex items-center gap-4 flex-wrap">
-              {/* Search */}
-              <div className="flex items-center gap-2 min-w-[200px]">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                  <Input
-                    type="text"
-                    value={search}
-                    onChange={e => {
-                      setSearch(e.target.value);
-                      setPage(1);
-                    }}
-                    placeholder="Search job or company..."
-                    className="pl-10 bg-white/80 backdrop-blur-sm border-white/50"
-                  />
-                </div>
-              </div>
-
-              {/* Sort */}
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium text-gray-700">
-                  Sort:
-                </label>
-                <Select
-                  value={sortBy}
-                  onValueChange={value => setSortBy(value as any)}>
-                  <SelectTrigger className="w-36 bg-white/80 backdrop-blur-sm border-white/50">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="date">Date Applied</SelectItem>
-                    <SelectItem value="status">Status</SelectItem>
-                    <SelectItem value="title">Job Title</SelectItem>
-                    <SelectItem value="company">Company</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
-                  }
-                  className="bg-white/50 hover:bg-white/80"
-                  title={
-                    sortDir === 'asc' ? 'Sort Ascending' : 'Sort Descending'
-                  }>
-                  {sortDir === 'asc' ? (
-                    <ChevronUp className="h-4 w-4" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4" />
-                  )}
-                </Button>
-              </div>
-
-              {/* View Toggle */}
-              <div className="flex gap-1 bg-white/60 backdrop-blur-sm border border-white/50 rounded-lg p-1">
-                <button
-                  className={`px-3 py-2 rounded-md transition-all flex items-center gap-2 ${
-                    view === 'card'
-                      ? 'bg-blue-500 text-white shadow-sm'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-white/50'
-                  }`}
-                  onClick={() => setView('card')}
-                  title="Card View">
-                  <LayoutGrid className="h-4 w-4" />
-                  <span className="text-xs font-medium">Cards</span>
-                </button>
-                <button
-                  className={`px-3 py-2 rounded-md transition-all flex items-center gap-2 ${
-                    view === 'table'
-                      ? 'bg-blue-500 text-white shadow-sm'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-white/50'
-                  }`}
-                  onClick={() => setView('table')}
-                  title="Table View">
-                  <TableIcon className="h-4 w-4" />
-                  <span className="text-xs font-medium">Table</span>
-                </button>
-              </div>
-
-              {/* Page Size */}
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium text-gray-700">
-                  Show:
-                </label>
-                <Select
-                  value={pageSize.toString()}
-                  onValueChange={value => {
-                    setPageSize(Number(value));
-                    setPage(1);
-                  }}>
-                  <SelectTrigger className="w-20 bg-white/80 backdrop-blur-sm border-white/50">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PAGE_SIZE_OPTIONS.map(size => (
-                      <SelectItem key={size} value={size.toString()}>
-                        {size}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="text-sm text-gray-600 font-medium">
-              {filteredApps.length === applications.length ? (
-                <>
-                  Showing {pagedApps.length} of {applications.length}{' '}
-                  applications
-                </>
-              ) : (
-                <>
-                  Showing {pagedApps.length} of {filteredApps.length} filtered (
-                  {applications.length} total)
-                </>
-              )}
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-muted-foreground">
+              Search
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="text"
+                value={search}
+                onChange={e => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Job title or company…"
+                className="bg-background pl-9"
+              />
             </div>
           </div>
-
-          {/* View rendering */}
-          {pagedApps.length === 0 ? (
-            <div className="text-center py-12">
-              <div className="bg-white/60 backdrop-blur-sm rounded-2xl p-8 shadow-lg border border-white/50">
-                <Search className="h-16 w-16 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-500 font-medium mb-2">
-                  No applications match your filters
-                </p>
-                <p className="text-sm text-gray-400 mb-4">
-                  Try adjusting your search criteria or filters
-                </p>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setStatusFilter('');
-                    setCompanyFilter('');
-                    setDateFrom('');
-                    setDateTo('');
-                    setSearch('');
-                    setPage(1);
-                  }}
-                  className="bg-white/80 backdrop-blur-sm border-white/50">
-                  Clear All Filters
-                </Button>
-              </div>
-            </div>
-          ) : view === 'card' ? (
-            <div className="grid gap-6">
-              {pagedApps.map(app => (
-                <ApplicationCard 
-                  key={app._id} 
-                  application={app} 
-                  isHighlighted={highlightedAppId === app._id}
-                />
-              ))}
-            </div>
-          ) : (
-            <ApplicationsTable
-              applications={pagedApps}
-              expandedRow={expandedRow}
-              setExpandedRow={setExpandedRow}
-              highlightedAppId={highlightedAppId}
-            />
-          )}
-
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-2 bg-white/60 backdrop-blur-sm rounded-2xl p-4 shadow-lg border border-white/50">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="bg-white/80 backdrop-blur-sm border-white/50">
-                Previous
-              </Button>
-              <div className="flex gap-1">
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                  <Button
-                    key={p}
-                    variant={p === page ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => setPage(p)}
-                    className={`w-10 ${
-                      p === page
-                        ? 'bg-blue-500 hover:bg-blue-600'
-                        : 'bg-white/80 backdrop-blur-sm border-white/50'
-                    }`}>
-                    {p}
-                  </Button>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-muted-foreground">
+              Status
+            </label>
+            <Select
+              value={statusFilter}
+              onValueChange={value => {
+                setStatusFilter(value);
+                setPage(1);
+              }}>
+              <SelectTrigger className="bg-background">
+                <SelectValue placeholder="All statuses" />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUS_OPTIONS.map(opt => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
                 ))}
-              </div>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-muted-foreground">
+              Company
+            </label>
+            <Select
+              value={companyFilter}
+              onValueChange={value => {
+                setCompanyFilter(value);
+                setPage(1);
+              }}>
+              <SelectTrigger className="bg-background">
+                <SelectValue placeholder="All companies" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All companies</SelectItem>
+                {companyOptions.map(opt => (
+                  <SelectItem key={opt.id} value={opt.id}>
+                    {opt.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-muted-foreground">
+              Date range
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                type="date"
+                value={dateFrom}
+                onChange={e => {
+                  setDateFrom(e.target.value);
+                  setPage(1);
+                }}
+                className="bg-background"
+              />
+              <Input
+                type="date"
+                value={dateTo}
+                onChange={e => {
+                  setDateTo(e.target.value);
+                  setPage(1);
+                }}
+                className="bg-background"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                Sort
+              </span>
+              <Select
+                value={sortBy}
+                onValueChange={value => setSortBy(value as typeof sortBy)}>
+                <SelectTrigger className="w-36 bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="date">Date applied</SelectItem>
+                  <SelectItem value="status">Status</SelectItem>
+                  <SelectItem value="title">Job title</SelectItem>
+                  <SelectItem value="company">Company</SelectItem>
+                </SelectContent>
+              </Select>
               <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="bg-white/80 backdrop-blur-sm border-white/50">
-                Next
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9"
+                onClick={() =>
+                  setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
+                }
+                title={
+                  sortDir === 'asc' ? 'Sort ascending' : 'Sort descending'
+                }>
+                {sortDir === 'asc' ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
               </Button>
             </div>
-          )}
-        </div>
-      </main>
 
-      {/* Background Blobs */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-        <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '2s' }}></div>
-        <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '4s' }}></div>
+            <div className="flex gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
+              <button
+                type="button"
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  view === 'card'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                onClick={() => setView('card')}>
+                <LayoutGrid className="h-3.5 w-3.5" />
+                Cards
+              </button>
+              <button
+                type="button"
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  view === 'table'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                onClick={() => setView('table')}>
+                <TableIcon className="h-3.5 w-3.5" />
+                Table
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                Show
+              </span>
+              <Select
+                value={pageSize.toString()}
+                onValueChange={value => {
+                  setPageSize(Number(value));
+                  setPage(1);
+                }}>
+                <SelectTrigger className="w-20 bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZE_OPTIONS.map(size => (
+                    <SelectItem key={size} value={size.toString()}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <p className="text-sm text-muted-foreground">
+            {filteredApps.length === applications.length ? (
+              <>
+                Showing {pagedApps.length} of {applications.length}{' '}
+                applications
+              </>
+            ) : (
+              <>
+                Showing {pagedApps.length} of {filteredApps.length} filtered (
+                {applications.length} total)
+              </>
+            )}
+          </p>
+        </div>
       </div>
-    </div>
+
+      {pagedApps.length === 0 ? (
+        <div className="dashboard-surface flex flex-col items-center px-6 py-12 text-center">
+          <Search className="mb-3 h-10 w-10 text-muted-foreground/40" />
+          <p className="font-medium text-foreground">
+            No applications match your filters
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Try adjusting your search or filter criteria
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-4"
+            onClick={() => {
+              setStatusFilter('all');
+              setCompanyFilter('all');
+              setDateFrom('');
+              setDateTo('');
+              setSearch('');
+              setPage(1);
+            }}>
+            Clear filters
+          </Button>
+        </div>
+      ) : view === 'card' ? (
+        <div className="grid gap-4">
+          {pagedApps.map(app => (
+            <ApplicationCard
+              key={app._id}
+              application={app}
+              isHighlighted={highlightedAppId === app._id}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="dashboard-surface overflow-hidden p-0">
+          <ApplicationsTable
+            applications={pagedApps}
+            expandedRow={expandedRow}
+            setExpandedRow={setExpandedRow}
+            highlightedAppId={highlightedAppId}
+          />
+        </div>
+      )}
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            disabled={page === 1}>
+            Previous
+          </Button>
+          <div className="flex gap-1">
+            {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
+              <Button
+                key={p}
+                variant={p === page ? 'default' : 'outline'}
+                size="sm"
+                className="w-10"
+                onClick={() => setPage(p)}>
+                {p}
+              </Button>
+            ))}
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+            disabled={page === totalPages}>
+            Next
+          </Button>
+        </div>
+      )}
+    </DashboardShell>
   );
 }
 
@@ -1333,8 +1219,9 @@ function ApplicationCard({ application, isHighlighted }: { application: any; isH
 <body>
   <div class="container">
     <div class="header">
-      <h1>📋 APPLICATION SUMMARY</h1>
-      <p>IntelliHire - Intelligent Hiring System</p>
+      <img src="${window.location.origin}/logo.png" alt="SmartHire Hub" style="height: 56px; width: auto; margin: 0 auto 16px; display: block; object-fit: contain;" />
+      <h1>APPLICATION SUMMARY</h1>
+      <p>SmartHire Hub — Smarter hiring. Better futures.</p>
     </div>
     
     <div class="content">
@@ -1426,8 +1313,8 @@ function ApplicationCard({ application, isHighlighted }: { application: any; isH
     
     <div class="footer">
       <p>Generated on ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
-      <p class="brand">IntelliHire</p>
-      <p>Intelligent Hiring System</p>
+      <p class="brand">SmartHire Hub</p>
+      <p>Smarter hiring. Better futures.</p>
     </div>
   </div>
 </body>
@@ -1459,17 +1346,11 @@ function ApplicationCard({ application, isHighlighted }: { application: any; isH
         <div className="flex gap-4">
           {/* Company Logo - Smaller */}
           <div className="flex-shrink-0">
-            <div className="w-14 h-14 bg-gray-50 rounded-lg border flex items-center justify-center">
-              {company?.logo ? (
-                <img
-                  src={company.logo}
-                  alt={company.name}
-                  className="object-contain h-10 w-10 rounded"
-                />
-              ) : (
-                <Building className="h-7 w-7 text-gray-300" />
-              )}
-            </div>
+            <CompanyLogo
+              logo={company?.logo}
+              name={company?.name}
+              className="h-14 w-14 rounded-lg border bg-gray-50"
+            />
           </div>
 
           {/* Job Info - Compact */}
@@ -1517,10 +1398,7 @@ function ApplicationCard({ application, isHighlighted }: { application: any; isH
               {application.resumeId?.fileUrl && (
                 <Button variant="ghost" size="sm" className="h-8" asChild>
                   <a
-                    href={`/${application.resumeId.fileUrl.replace(
-                      /\\/g,
-                      '/'
-                    )}`}
+                    href={getDocumentFileUrl(application.resumeId._id)}
                     target="_blank"
                     rel="noopener noreferrer">
                     <FileText className="h-3.5 w-3.5 mr-1" />
@@ -1531,13 +1409,10 @@ function ApplicationCard({ application, isHighlighted }: { application: any; isH
               {application.pdsId?.fileUrl && (
                 <Button variant="ghost" size="sm" className="h-8" asChild>
                   <a
-                    href={`/${application.pdsId.fileUrl.replace(
-                      /\\/g,
-                          '/'
-                        )}`}
-                        target="_blank"
-                        rel="noopener noreferrer">
-                        <File className="h-3.5 w-3.5 mr-1" />
+                    href={getDocumentFileUrl(application.pdsId._id)}
+                    target="_blank"
+                    rel="noopener noreferrer">
+                    <File className="h-3.5 w-3.5 mr-1" />
                     PDS
                   </a>
                 </Button>
@@ -1766,17 +1641,11 @@ Generated on: ${new Date().toLocaleString()}
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center">
-                            {company?.logo ? (
-                              <img
-                                src={company.logo}
-                                alt={company.name}
-                                className="object-contain h-8 w-8 rounded"
-                              />
-                            ) : (
-                              <Building className="h-5 w-5 text-gray-400" />
-                            )}
-                          </div>
+                          <CompanyLogo
+                            logo={company?.logo}
+                            name={company?.name}
+                            className="h-10 w-10 rounded-lg bg-gray-100"
+                          />
                           <span className="font-medium">{company?.name}</span>
                         </div>
                       </td>
@@ -1911,27 +1780,27 @@ Generated on: ${new Date().toLocaleString()}
                             {/* Interview Details */}
                             {app.status === 'interview' &&
                               app.interviewDate && (
-                                <div className="p-3 bg-purple-50 rounded-lg border border-purple-200">
+                                <div className="p-3 bg-secondary rounded-lg border border-border">
                                   <div className="flex items-start gap-2">
-                                    <Calendar className="h-4 w-4 text-purple-600 mt-0.5" />
+                                    <Calendar className="h-4 w-4 text-primary mt-0.5" />
                                     <div className="space-y-1">
-                                      <p className="text-sm font-medium text-purple-900">
+                                      <p className="text-sm font-medium text-foreground">
                                         Interview Scheduled
                                       </p>
-                                      <p className="text-sm text-purple-700">
+                                      <p className="text-sm text-primary">
                                         <strong>Date:</strong>{' '}
                                         {new Date(
                                           app.interviewDate
                                         ).toLocaleString()}
                                       </p>
                                       {app.interviewLocation && (
-                                        <p className="text-sm text-purple-700">
+                                        <p className="text-sm text-primary">
                                           <strong>Location:</strong>{' '}
                                           {app.interviewLocation}
                                         </p>
                                       )}
                                       {app.interviewType && (
-                                        <p className="text-sm text-purple-700">
+                                        <p className="text-sm text-primary">
                                           <strong>Type:</strong>{' '}
                                           {app.interviewType}
                                         </p>
@@ -1968,10 +1837,9 @@ Generated on: ${new Date().toLocaleString()}
                                 {app.resumeId?.fileUrl && (
                                   <Button variant="outline" size="sm" asChild>
                                     <a
-                                      href={`/${app.resumeId.fileUrl.replace(
-                                        /\\/g,
-                                        '/'
-                                      )}`}
+                                      href={getDocumentFileUrl(
+                                        app.resumeId._id
+                                      )}
                                       target="_blank"
                                       rel="noopener noreferrer">
                                       <FileText className="h-3 w-3 mr-1" />
@@ -1982,10 +1850,7 @@ Generated on: ${new Date().toLocaleString()}
                                 {app.pdsId?.fileUrl && (
                                   <Button variant="outline" size="sm" asChild>
                                     <a
-                                      href={`/${app.pdsId.fileUrl.replace(
-                                        /\\/g,
-                                        '/'
-                                      )}`}
+                                      href={getDocumentFileUrl(app.pdsId._id)}
                                       target="_blank"
                                       rel="noopener noreferrer">
                                       <File className="h-3 w-3 mr-1" />
@@ -2032,19 +1897,13 @@ Generated on: ${new Date().toLocaleString()}
           {progressModal.application && (
             <div className="space-y-6">
               {/* Job Summary */}
-              <div className="bg-gradient-to-r from-blue-50 to-purple-50 rounded-xl p-4 border border-blue-200">
+              <div className="bg-gradient-to-r from-secondary to-secondary rounded-xl p-4 border border-blue-200">
                 <div className="flex items-start gap-4">
-                  <div className="w-16 h-16 bg-white rounded-lg flex items-center justify-center shrink-0">
-                    {progressModal.application.jobId?.companyId?.logo ? (
-                      <img
-                        src={progressModal.application.jobId.companyId.logo}
-                        alt={progressModal.application.jobId.companyId.name}
-                        className="object-contain h-12 w-12 rounded"
-                      />
-                    ) : (
-                      <Building className="h-8 w-8 text-gray-400" />
-                    )}
-                  </div>
+                  <CompanyLogo
+                    logo={progressModal.application.jobId?.companyId?.logo}
+                    name={progressModal.application.jobId?.companyId?.name}
+                    className="h-16 w-16 shrink-0 rounded-lg bg-white"
+                  />
                   <div className="flex-1">
                     <h3 className="font-semibold text-lg text-gray-900 mb-1">
                       {progressModal.application.jobId?.title}
@@ -2103,19 +1962,19 @@ Generated on: ${new Date().toLocaleString()}
               {/* Interview Details */}
               {progressModal.application.status === 'interview' &&
                 progressModal.application.interviewDate && (
-                  <div className="p-4 bg-purple-50 rounded-xl border border-purple-200">
+                  <div className="p-4 bg-secondary rounded-xl border border-border">
                     <div className="flex items-start gap-3">
-                      <Calendar className="h-5 w-5 text-purple-600 mt-0.5 shrink-0" />
+                      <Calendar className="h-5 w-5 text-primary mt-0.5 shrink-0" />
                       <div className="flex-1">
-                        <p className="text-sm font-semibold text-purple-900 mb-3">
+                        <p className="text-sm font-semibold text-foreground mb-3">
                           Interview Scheduled
                         </p>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <div>
-                            <p className="text-xs text-purple-700 font-medium mb-1">
+                            <p className="text-xs text-primary font-medium mb-1">
                               Date & Time
                             </p>
-                            <p className="text-sm text-purple-900">
+                            <p className="text-sm text-foreground">
                               {new Date(
                                 progressModal.application.interviewDate
                               ).toLocaleString()}
@@ -2123,20 +1982,20 @@ Generated on: ${new Date().toLocaleString()}
                           </div>
                           {progressModal.application.interviewLocation && (
                             <div>
-                              <p className="text-xs text-purple-700 font-medium mb-1">
+                              <p className="text-xs text-primary font-medium mb-1">
                                 Location
                               </p>
-                              <p className="text-sm text-purple-900">
+                              <p className="text-sm text-foreground">
                                 {progressModal.application.interviewLocation}
                               </p>
                             </div>
                           )}
                           {progressModal.application.interviewType && (
                             <div>
-                              <p className="text-xs text-purple-700 font-medium mb-1">
+                              <p className="text-xs text-primary font-medium mb-1">
                                 Interview Type
                               </p>
-                              <p className="text-sm text-purple-900 capitalize">
+                              <p className="text-sm text-foreground capitalize">
                                 {progressModal.application.interviewType}
                               </p>
                             </div>
@@ -2189,10 +2048,9 @@ Generated on: ${new Date().toLocaleString()}
                         className="w-full"
                         asChild>
                         <a
-                          href={`/${progressModal.application.resumeId.fileUrl.replace(
-                            /\\/g,
-                            '/'
-                          )}`}
+                          href={getDocumentFileUrl(
+                            progressModal.application.resumeId._id
+                          )}
                           target="_blank"
                           rel="noopener noreferrer">
                           <Eye className="h-3 w-3 mr-2" />
@@ -2218,10 +2076,9 @@ Generated on: ${new Date().toLocaleString()}
                         className="w-full"
                         asChild>
                         <a
-                          href={`/${progressModal.application.pdsId.fileUrl.replace(
-                            /\\/g,
-                            '/'
-                          )}`}
+                          href={getDocumentFileUrl(
+                            progressModal.application.pdsId._id
+                          )}
                           target="_blank"
                           rel="noopener noreferrer">
                           <Eye className="h-3 w-3 mr-2" />

@@ -26,6 +26,34 @@ export interface PDFTableData {
   [key: string]: any;
 }
 
+let cachedLogoDataUrl: string | null | undefined;
+
+/** Load public/logo.png as a data URL for jsPDF (cached). */
+async function getBrandLogoDataUrl(): Promise<string | null> {
+  if (cachedLogoDataUrl !== undefined) return cachedLogoDataUrl;
+  if (typeof window === 'undefined') {
+    cachedLogoDataUrl = null;
+    return null;
+  }
+
+  try {
+    const response = await fetch('/logo.png');
+    if (!response.ok) throw new Error(`Logo fetch failed: ${response.status}`);
+    const blob = await response.blob();
+    cachedLogoDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    return cachedLogoDataUrl;
+  } catch (error) {
+    console.warn('Could not load brand logo for PDF:', error);
+    cachedLogoDataUrl = null;
+    return null;
+  }
+}
+
 export class PDFReportGenerator {
   private doc: jsPDF;
   private pageWidth: number;
@@ -47,9 +75,9 @@ export class PDFReportGenerator {
   }
 
   /**
-   * Add professional header with logo and company info
+   * Add professional header with SmartHire Hub logo and company info
    */
-  addHeader(config: PDFHeaderConfig): void {
+  async addHeader(config: PDFHeaderConfig): Promise<void> {
     const { title, subtitle, reportType, generatedBy, dateRange } = config;
 
     // Add decorative top bar - solid color, no transparency
@@ -58,31 +86,67 @@ export class PDFReportGenerator {
 
     this.currentY = 15;
 
-    // Company Logo/Icon (text-based)
-    this.doc.setFillColor(...this.primaryColor);
-    this.doc.roundedRect(this.margin, this.currentY, 15, 15, 2, 2, 'F');
-    this.doc.setTextColor(255, 255, 255);
-    this.doc.setFontSize(16);
-    this.doc.setFont('helvetica', 'bold');
-    this.doc.text('IH', this.margin + 7.5, this.currentY + 10, { align: 'center' });
+    const logoDataUrl = await getBrandLogoDataUrl();
+    // public/logo.png is square (icon mark)
+    const logoSize = 15;
+    let textStartX = this.margin + logoSize + 4;
+
+    if (logoDataUrl) {
+      // Prefer the real brand mark over the old "IH" placeholder
+      try {
+        this.doc.addImage(
+          logoDataUrl,
+          'PNG',
+          this.margin,
+          this.currentY,
+          logoSize,
+          logoSize
+        );
+        textStartX = this.margin + logoSize + 4;
+      } catch (error) {
+        console.warn('Failed to embed logo in PDF, using text fallback', error);
+        this.doc.setFillColor(...this.primaryColor);
+        this.doc.roundedRect(this.margin, this.currentY, 15, 15, 2, 2, 'F');
+        this.doc.setTextColor(255, 255, 255);
+        this.doc.setFontSize(11);
+        this.doc.setFont('helvetica', 'bold');
+        this.doc.text('SH', this.margin + 7.5, this.currentY + 10, {
+          align: 'center'
+        });
+        textStartX = this.margin + 18;
+      }
+    } else {
+      this.doc.setFillColor(...this.primaryColor);
+      this.doc.roundedRect(this.margin, this.currentY, 15, 15, 2, 2, 'F');
+      this.doc.setTextColor(255, 255, 255);
+      this.doc.setFontSize(11);
+      this.doc.setFont('helvetica', 'bold');
+      this.doc.text('SH', this.margin + 7.5, this.currentY + 10, {
+        align: 'center'
+      });
+    }
 
     // Company Name
     this.doc.setTextColor(...this.primaryColor);
-    this.doc.setFontSize(20);
+    this.doc.setFontSize(18);
     this.doc.setFont('helvetica', 'bold');
-    this.doc.text('INTELLIHIRE', this.margin + 18, this.currentY + 8);
+    this.doc.text('SmartHire Hub', textStartX, this.currentY + 7);
 
     // Tagline
     this.doc.setTextColor(...this.secondaryColor);
     this.doc.setFontSize(8);
     this.doc.setFont('helvetica', 'normal');
-    this.doc.text('Smart Recruitment Solutions', this.margin + 18, this.currentY + 12);
+    this.doc.text(
+      'Smarter hiring. Better futures.',
+      textStartX,
+      this.currentY + 12
+    );
 
     // Report Info on the right
     const rightX = this.pageWidth - this.margin;
     this.doc.setFontSize(9);
     this.doc.setTextColor(...this.secondaryColor);
-    
+
     if (reportType) {
       this.doc.setFont('helvetica', 'bold');
       this.doc.text('Report Type:', rightX - 50, this.currentY + 4);
@@ -112,7 +176,12 @@ export class PDFReportGenerator {
     // Separator line
     this.doc.setDrawColor(...this.primaryColor);
     this.doc.setLineWidth(0.5);
-    this.doc.line(this.margin, this.currentY, this.pageWidth - this.margin, this.currentY);
+    this.doc.line(
+      this.margin,
+      this.currentY,
+      this.pageWidth - this.margin,
+      this.currentY
+    );
 
     this.currentY += 8;
 
@@ -129,7 +198,9 @@ export class PDFReportGenerator {
       this.doc.setTextColor(...this.secondaryColor);
       this.doc.setFontSize(11);
       this.doc.setFont('helvetica', 'normal');
-      this.doc.text(subtitle, this.pageWidth / 2, this.currentY, { align: 'center' });
+      this.doc.text(subtitle, this.pageWidth / 2, this.currentY, {
+        align: 'center'
+      });
       this.currentY += 5;
     }
 
@@ -138,7 +209,9 @@ export class PDFReportGenerator {
       this.doc.setTextColor(...this.secondaryColor);
       this.doc.setFontSize(9);
       this.doc.setFont('helvetica', 'italic');
-      this.doc.text(dateRange, this.pageWidth / 2, this.currentY, { align: 'center' });
+      this.doc.text(dateRange, this.pageWidth / 2, this.currentY, {
+        align: 'center'
+      });
       this.currentY += 5;
     }
 
@@ -349,7 +422,7 @@ export class PDFReportGenerator {
 
     // Footer text
     this.doc.text(
-      'Generated by IntelliHire - Smart Recruitment Solutions',
+      'Generated by SmartHire Hub - Smart Recruitment Solutions',
       this.pageWidth / 2,
       this.pageHeight - 7,
       { align: 'center' }
@@ -442,13 +515,13 @@ export class PDFReportGenerator {
 }
 
 // Export helper function for quick PDF generation
-export const generateQuickPDF = (
+export const generateQuickPDF = async (
   title: string,
   data: any,
   filename: string
-): void => {
+): Promise<void> => {
   const pdf = new PDFReportGenerator();
-  pdf.addHeader({
+  await pdf.addHeader({
     title,
     reportType: 'Quick Report',
     generatedBy: 'System'

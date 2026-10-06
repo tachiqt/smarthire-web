@@ -36,6 +36,11 @@ import {
   Trash2
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Loader2 } from 'lucide-react';
+import {
+  DashboardShell,
+  DashboardPageHeader
+} from '@/components/dashboard-shell';
 
 interface SystemSettings {
   general: {
@@ -73,8 +78,9 @@ interface SystemSettings {
 export default function SettingsPage() {
   const [settings, setSettings] = useState<SystemSettings>({
     general: {
-      siteName: 'InteliHire',
-      siteDescription: 'AI-Powered Job Portal for PESO',
+      siteName: 'SmartHire Hub',
+      siteDescription:
+        'PESO Sto. Tomas job matching platform for job seekers and employers',
       maintenanceMode: false,
       registrationEnabled: true,
       emailNotifications: true
@@ -85,7 +91,7 @@ export default function SettingsPage() {
       smtpUser: '',
       smtpPassword: '',
       fromEmail: '',
-      fromName: 'InteliHire System'
+      fromName: 'SmartHire Hub'
     },
     security: {
       sessionTimeout: 24,
@@ -172,72 +178,35 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        {/* Background Blobs */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
-          <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '4s' }}></div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
-        <div className="flex items-center justify-center h-full relative z-10">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">Loading settings...</p>
-          </div>
-        </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-16 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Settings className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                System Settings
-              </h1>
-              <p className="text-sm text-gray-600">
-                Configure system preferences and features
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={resetToDefaults}
-              className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Reset Defaults
-            </Button>
-            <Button
-              size="sm"
-              onClick={saveSettings}
-              disabled={saving}
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
-              {saving ? (
-                <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4 mr-2" />
-              )}
-              Save Settings
-            </Button>
-          </div>
-        </div>
-      </header>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Settings"
+        description="Configure system preferences and features"
+      />
 
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container px-6 py-8 space-y-8">
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="outline" size="sm" onClick={resetToDefaults}>
+          <RefreshCw className="h-4 w-4 mr-2" />
+          Reset Defaults
+        </Button>
+        <Button size="sm" onClick={saveSettings} disabled={saving}>
+          {saving ? (
+            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <Save className="h-4 w-4 mr-2" />
+          )}
+          Save Settings
+        </Button>
+      </div>
           <Tabs defaultValue="general" className="space-y-6">
             <TabsList className="grid w-full grid-cols-4 bg-white/60 backdrop-blur-sm border border-white/50">
               <TabsTrigger
@@ -782,9 +751,7 @@ export default function SettingsPage() {
               </Card>
             </TabsContent>
           </Tabs>
-        </div>
-      </main>
-    </div>
+    </DashboardShell>
   );
 }
 

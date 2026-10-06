@@ -39,10 +39,10 @@ export function SearchFilters({
   const [isExpanded, setIsExpanded] = useState(false);
   const [filters, setFilters] = useState({
     search: '',
-    location: '',
-    company: '',
-    type: '',
-    category: '',
+    location: 'all',
+    company: 'all',
+    type: 'all',
+    category: 'all',
     salaryMin: 0,
     salaryMax: 100000,
     remote: false,
@@ -78,10 +78,10 @@ export function SearchFilters({
   useEffect(() => {
     const active = [];
     if (filters.search) active.push('Search');
-    if (filters.location) active.push('Location');
-    if (filters.company) active.push('Company');
-    if (filters.type) active.push('Type');
-    if (filters.category) active.push('Category');
+    if (filters.location && filters.location !== 'all') active.push('Location');
+    if (filters.company && filters.company !== 'all') active.push('Company');
+    if (filters.type && filters.type !== 'all') active.push('Type');
+    if (filters.category && filters.category !== 'all') active.push('Category');
     if (filters.salaryMin > 0 || filters.salaryMax < 100000)
       active.push('Salary');
     if (filters.remote) active.push('Remote');
@@ -102,10 +102,10 @@ export function SearchFilters({
   const handleClear = () => {
     setFilters({
       search: '',
-      location: '',
-      company: '',
-      type: '',
-      category: '',
+      location: 'all',
+      company: 'all',
+      type: 'all',
+      category: 'all',
       salaryMin: 0,
       salaryMax: 100000,
       remote: false,
@@ -132,14 +132,15 @@ export function SearchFilters({
     if (key === 'salaryMin') {
       handleFilterChange('salaryMin', 0);
       handleFilterChange('salaryMax', 100000);
+    } else if (key === 'search') {
+      handleFilterChange(key, '');
     } else if (
-      key === 'search' ||
       key === 'location' ||
       key === 'company' ||
       key === 'type' ||
       key === 'category'
     ) {
-      handleFilterChange(key, '');
+      handleFilterChange(key, 'all');
     } else {
       handleFilterChange(key, false);
     }
@@ -212,7 +213,7 @@ export function SearchFilters({
                     <SelectValue placeholder="Select location" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">All Locations</SelectItem>
+                    <SelectItem value="all">All Locations</SelectItem>
                     {locations.map(location => (
                       <SelectItem key={location} value={location}>
                         {location}
@@ -235,7 +236,7 @@ export function SearchFilters({
                     <SelectValue placeholder="Select company" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">All Companies</SelectItem>
+                    <SelectItem value="all">All Companies</SelectItem>
                     {companies.map(company => (
                       <SelectItem key={company} value={company}>
                         {company}
@@ -258,7 +259,7 @@ export function SearchFilters({
                     <SelectValue placeholder="Select type" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">All Types</SelectItem>
+                    <SelectItem value="all">All Types</SelectItem>
                     {employmentTypes.map(type => (
                       <SelectItem key={type} value={type}>
                         {type}
@@ -280,7 +281,7 @@ export function SearchFilters({
                     <SelectValue placeholder="Select category" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">All Categories</SelectItem>
+                    <SelectItem value="all">All Categories</SelectItem>
                     {categories.map(category => (
                       <SelectItem key={category} value={category}>
                         {category}

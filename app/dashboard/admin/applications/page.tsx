@@ -48,6 +48,11 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { jobAPI, applicationAPI, userAPI, companyAPI } from '@/lib/api-service';
+import applicantRankingAPI from '@/lib/api/applicantRankingAPI';
+import {
+  meetsRankingThreshold,
+  RANKING_MET_THRESHOLD
+} from '@/lib/ranking-utils';
 import { format } from 'date-fns';
 import {
   Tooltip,
@@ -70,6 +75,11 @@ import {
 } from '@/components/ui/popover';
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 export default function AdminApplicationsPage() {
   const [jobs, setJobs] = useState<any[]>([]);
@@ -78,6 +88,9 @@ export default function AdminApplicationsPage() {
   const [expandedJob, setExpandedJob] = useState<string | null>(null);
   const [applicationsByJob, setApplicationsByJob] = useState<{
     [jobId: string]: any[];
+  }>({});
+  const [metApplicationIdsByJob, setMetApplicationIdsByJob] = useState<{
+    [jobId: string]: Set<string>;
   }>({});
   const [userCache, setUserCache] = useState<{ [id: string]: any }>({});
   const [companyCache, setCompanyCache] = useState<{ [id: string]: any }>({});
@@ -90,6 +103,7 @@ export default function AdminApplicationsPage() {
   const [selectedJobs, setSelectedJobs] = useState<string[]>([]);
   const [bulkAction, setBulkAction] = useState('');
   const [showFilters, setShowFilters] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [companies, setCompanies] = useState<any[]>([]);
   const [stats, setStats] = useState({
     totalJobs: 0,
@@ -160,12 +174,31 @@ export default function AdminApplicationsPage() {
     fetchJobs();
   }, [searchTerm, sortBy]);
 
-  // Helper to fetch applicants for a job
+  // Helper to fetch applicants for a job (met threshold only in display)
   const fetchApplicationsForJob = async (jobId: string) => {
     if (applicationsByJob[jobId]) return;
     try {
-      const res = await applicationAPI.getAdminApplications({ jobId });
-      const apps = res.applications || res;
+      const [appsRes, rankingsRes] = await Promise.all([
+        applicationAPI.getAdminApplications({ jobId }),
+        applicantRankingAPI.getJobRankings(jobId, {
+          limit: 500,
+          sortBy: 'overallScore',
+          sortOrder: 'desc'
+        })
+      ]);
+      const apps = appsRes.applications || appsRes;
+      const metIds = new Set<string>();
+      for (const ranking of rankingsRes.rankings || []) {
+        if (!meetsRankingThreshold(ranking.overallScore)) continue;
+        const appRef = ranking.applicationId;
+        const appId =
+          typeof appRef === 'object' && appRef?._id
+            ? String(appRef._id)
+            : appRef
+              ? String(appRef)
+              : '';
+        if (appId) metIds.add(appId);
+      }
       // For each application, cache applicant and company
       for (const app of apps) {
         if (app.applicantId && !userCache[app.applicantId._id]) {
@@ -187,9 +220,24 @@ export default function AdminApplicationsPage() {
         }
       }
       setApplicationsByJob(prev => ({ ...prev, [jobId]: apps }));
+      setMetApplicationIdsByJob(prev => ({
+        ...prev,
+        [jobId]: metIds
+      }));
     } catch {
       setApplicationsByJob(prev => ({ ...prev, [jobId]: [] }));
+      setMetApplicationIdsByJob(prev => ({
+        ...prev,
+        [jobId]: new Set()
+      }));
     }
+  };
+
+  const getMetApplications = (jobId: string) => {
+    const apps = applicationsByJob[jobId] || [];
+    const metIds = metApplicationIdsByJob[jobId];
+    if (!metIds) return [];
+    return apps.filter(app => metIds.has(String(app._id)));
   };
 
   // Status badge
@@ -226,28 +274,36 @@ export default function AdminApplicationsPage() {
   };
 
   // Export CSV helper
-  const exportCSV = () => {
-    let csv = 'Job Title,Company,Applicant,Email,Status,Date Applied\n';
-    jobs.forEach(job => {
-      (applicationsByJob[job._id] || []).forEach(app => {
-        const applicant = userCache[app.applicantId?._id] || app.applicantId;
-        csv += `"${job.title}","${
-          companyCache[job.companyId?._id]?.name || job.companyId?.name || ''
-        }","${
-          applicant.name ||
-          `${applicant.firstName || ''} ${applicant.lastName || ''}`.trim()
-        }","${applicant.email}","${app.status}","${formatDate(
-          app.createdAt
-        )}"\n`;
+  const exportCSV = async () => {
+    if (exporting) return;
+    try {
+      setExporting(true);
+      let csv = 'Job Title,Company,Applicant,Email,Status,Date Applied\n';
+      jobs.forEach(job => {
+        getMetApplications(job._id).forEach(app => {
+          const applicant = userCache[app.applicantId?._id] || app.applicantId;
+          csv += `"${job.title}","${
+            companyCache[job.companyId?._id]?.name || job.companyId?.name || ''
+          }","${
+            applicant.name ||
+            `${applicant.firstName || ''} ${applicant.lastName || ''}`.trim()
+          }","${applicant.email}","${app.status}","${formatDate(
+            app.createdAt
+          )}"\n`;
+        });
       });
-    });
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'applications.csv';
-    a.click();
-    window.URL.revokeObjectURL(url);
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'applications.csv';
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } finally {
+      // Brief delay so the spinner is visible even for fast client-side exports
+      await new Promise(resolve => setTimeout(resolve, 300));
+      setExporting(false);
+    }
   };
 
   // Bulk actions
@@ -290,108 +346,34 @@ export default function AdminApplicationsPage() {
   });
 
   return (
-    <div className="flex flex-col h-full bg-gradient-to-br from-slate-50 to-blue-50">
-      {/* Modern Header */}
-      <header className="bg-white border-b border-gray-200 shadow-sm">
-        <div className="container flex h-20 items-center gap-3 px-6">
-          <Briefcase className="h-8 w-8 text-brand-blue" />
-          <h1 className="text-3xl font-bold text-gray-900">Job Applications</h1>
-        </div>
-      </header>
-      <main className="flex-1 overflow-auto">
-        <div className="container py-8 space-y-8">
-          {/* Statistics Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3 }}>
-              <Card className="bg-gradient-to-br from-blue-500 to-blue-600 text-white border-0 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
-                <CardContent className="p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-blue-100 text-sm font-medium">
-                        Total Jobs
-                      </p>
-                      <p className="text-3xl font-bold">{stats.totalJobs}</p>
-                    </div>
-                    <Briefcase className="h-8 w-8 text-blue-200" />
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Applications"
+        description={`Only applicants who met the ${RANKING_MET_THRESHOLD}% ranking threshold are shown.`}
+      />
 
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.1 }}>
-              <Card className="bg-gradient-to-br from-green-500 to-green-600 text-white border-0 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
-                <CardContent className="p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-green-100 text-sm font-medium">
-                        Total Applications
-                      </p>
-                      <p className="text-3xl font-bold">
-                        {stats.totalApplications}
-                      </p>
-                    </div>
-                    <Users className="h-8 w-8 text-green-200" />
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-sm text-emerald-900">
+        Showing <strong>met</strong> applicants only ({RANKING_MET_THRESHOLD}%+
+        match). Below-threshold applicants appear under Ranking → Unmet.
+      </div>
 
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.2 }}>
-              <Card className="bg-gradient-to-br from-purple-500 to-purple-600 text-white border-0 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
-                <CardContent className="p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-purple-100 text-sm font-medium">
-                        Active Jobs
-                      </p>
-                      <p className="text-3xl font-bold">{stats.activeJobs}</p>
-                    </div>
-                    <Activity className="h-8 w-8 text-purple-200" />
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
+      {/* Statistics Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <DashboardStatCard label="Total Jobs" value={stats.totalJobs} icon={Briefcase} />
+        <DashboardStatCard label="Total Applications" value={stats.totalApplications} icon={Users} />
+        <DashboardStatCard label="Active Jobs" value={stats.activeJobs} icon={Activity} />
+        <DashboardStatCard label="Pending Applications" value={stats.pendingApplications} icon={Clock} />
+      </div>
 
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.3 }}>
-              <Card className="bg-gradient-to-br from-orange-500 to-orange-600 text-white border-0 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
-                <CardContent className="p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-orange-100 text-sm font-medium">
-                        Pending Applications
-                      </p>
-                      <p className="text-3xl font-bold">
-                        {stats.pendingApplications}
-                      </p>
-                    </div>
-                    <Clock className="h-8 w-8 text-orange-200" />
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          </div>
-
-          <Card className="shadow-lg border-0 rounded-2xl">
+      <Card className="dashboard-surface border-0 shadow-none rounded-2xl">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Briefcase className="h-5 w-5 text-brand-blue" />
                 Applications by Job
               </CardTitle>
               <CardDescription>
-                View all job postings and see the list of applicants for each
-                job.
+                View job postings and qualified applicants ({RANKING_MET_THRESHOLD}%+
+                ranking score).
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -424,8 +406,17 @@ export default function AdminApplicationsPage() {
                     </Button>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button variant="outline" size="sm" onClick={exportCSV}>
-                      <Download className="mr-2 h-4 w-4" /> Export CSV
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={exportCSV}
+                      disabled={exporting}>
+                      {exporting ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="mr-2 h-4 w-4" />
+                      )}
+                      {exporting ? 'Exporting…' : 'Export CSV'}
                     </Button>
                     <Button variant="outline" size="sm">
                       <RefreshCw className="mr-2 h-4 w-4" /> Refresh
@@ -456,15 +447,21 @@ export default function AdminApplicationsPage() {
                             Status
                           </label>
                           <Select
-                            value={statusFilter.join(',')}
+                            value={
+                              statusFilter.length
+                                ? statusFilter.join(',')
+                                : 'all'
+                            }
                             onValueChange={value =>
-                              setStatusFilter(value ? value.split(',') : [])
+                              setStatusFilter(
+                                !value || value === 'all' ? [] : value.split(',')
+                              )
                             }>
                             <SelectTrigger className="w-full">
                               <SelectValue placeholder="All Status" />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="">All Status</SelectItem>
+                              <SelectItem value="all">All Status</SelectItem>
                               <SelectItem value="active">Active</SelectItem>
                               <SelectItem value="inactive">Inactive</SelectItem>
                               <SelectItem value="draft">Draft</SelectItem>
@@ -478,15 +475,21 @@ export default function AdminApplicationsPage() {
                             Company
                           </label>
                           <Select
-                            value={companyFilter.join(',')}
+                            value={
+                              companyFilter.length
+                                ? companyFilter.join(',')
+                                : 'all'
+                            }
                             onValueChange={value =>
-                              setCompanyFilter(value ? value.split(',') : [])
+                              setCompanyFilter(
+                                !value || value === 'all' ? [] : value.split(',')
+                              )
                             }>
                             <SelectTrigger className="w-full">
                               <SelectValue placeholder="All Companies" />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="">All Companies</SelectItem>
+                              <SelectItem value="all">All Companies</SelectItem>
                               {companies.map(company => (
                                 <SelectItem
                                   key={company._id}
@@ -504,15 +507,19 @@ export default function AdminApplicationsPage() {
                             Employment Type
                           </label>
                           <Select
-                            value={typeFilter.join(',')}
+                            value={
+                              typeFilter.length ? typeFilter.join(',') : 'all'
+                            }
                             onValueChange={value =>
-                              setTypeFilter(value ? value.split(',') : [])
+                              setTypeFilter(
+                                !value || value === 'all' ? [] : value.split(',')
+                              )
                             }>
                             <SelectTrigger className="w-full">
                               <SelectValue placeholder="All Types" />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="">All Types</SelectItem>
+                              <SelectItem value="all">All Types</SelectItem>
                               {employmentTypes.map(type => (
                                 <SelectItem key={type} value={type}>
                                   {type}
@@ -916,20 +923,22 @@ export default function AdminApplicationsPage() {
                                           </TableRow>
                                         </TableHeader>
                                         <TableBody>
-                                          {applicationsByJob[job._id]
-                                            ?.length === 0 ? (
+                                          {getMetApplications(job._id)
+                                            .length === 0 ? (
                                             <TableRow>
                                               <TableCell
                                                 colSpan={5}
                                                 className="text-center py-6 text-muted-foreground">
                                                 <div className="flex flex-col items-center gap-2">
                                                   <Users className="h-6 w-6 text-gray-300" />
-                                                  No applicants for this job
+                                                  {applicationsByJob[job._id]
+                                                    ? `No applicants met the ${RANKING_MET_THRESHOLD}% threshold`
+                                                    : 'Expand to load applicants'}
                                                 </div>
                                               </TableCell>
                                             </TableRow>
                                           ) : (
-                                            applicationsByJob[job._id]?.map(
+                                            getMetApplications(job._id).map(
                                               (app, aidx) => {
                                                 const applicant =
                                                   userCache[
@@ -1100,8 +1109,6 @@ export default function AdminApplicationsPage() {
               </div>
             </CardContent>
           </Card>
-        </div>
-      </main>
-    </div>
+    </DashboardShell>
   );
 }

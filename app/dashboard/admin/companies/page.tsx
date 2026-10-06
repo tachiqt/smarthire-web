@@ -19,6 +19,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogBody,
   DialogTrigger
 } from '@/components/ui/dialog';
 import {
@@ -65,12 +66,20 @@ import {
   FileText,
   Eye,
   Download,
-  Save
+  Save,
+  KeyRound
 } from 'lucide-react';
 import { companyAPI } from '@/lib/api-service';
+import { getUploadUrl } from '@/lib/media-url';
 import { toast } from 'sonner';
 import { ScoringConfigForm } from '@/components/scoring-config-form';
 import { ScoringCriteria } from '@/types/scoring.types';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
+import { resetPasswordSchema } from '@/lib/validations/authValidation';
 
 interface Company {
   _id: string;
@@ -121,9 +130,14 @@ export default function CompaniesPage() {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isVerifyDialogOpen, setIsVerifyDialogOpen] = useState(false);
   const [isScoringDialogOpen, setIsScoringDialogOpen] = useState(false);
+  const [isResetPasswordDialogOpen, setIsResetPasswordDialogOpen] = useState(false);
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [verifyNotes, setVerifyNotes] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [confirmResetPassword, setConfirmResetPassword] = useState('');
+  const [resetPasswordError, setResetPasswordError] = useState('');
   const [scoringConfig, setScoringConfig] = useState<ScoringCriteria | null>(null);
   const [hasCustomConfig, setHasCustomConfig] = useState(false);
   const [companyScoringMode, setCompanyScoringMode] = useState<'custom' | 'system'>('custom');
@@ -254,9 +268,35 @@ export default function CompaniesPage() {
         await companyAPI.updateCompany(selectedCompany._id, companyData);
         toast.success('Company updated successfully');
       } else {
-        // Create new company
-        await companyAPI.createCompany(companyData);
-        toast.success('Company created successfully');
+        // Create new company (+ employer login when contact email is set)
+        const created = await companyAPI.createCompany(companyData);
+        const employer = created?.employerAccount;
+        if (employer?.created && employer.defaultPassword) {
+          const verifyNote = employer.verificationEmailSent
+            ? 'Verification email sent.'
+            : `Verification email NOT sent${
+                employer.verificationEmailError
+                  ? ` (${employer.verificationEmailError})`
+                  : ''
+              }.`;
+          const credNote = employer.emailSent
+            ? 'Credentials email sent.'
+            : `Credentials email NOT sent${
+                employer.emailError ? ` (${employer.emailError})` : ''
+              }.`;
+          toast.success(
+            `Company created. Employer: ${employer.email} / ${employer.defaultPassword}. ${verifyNote} ${credNote} They must verify email before login (or link Google with that password).`,
+            { duration: 16000 }
+          );
+        } else if (employer && !employer.created) {
+          toast.success(
+            `Company created and linked to existing employer ${employer.email}`
+          );
+        } else {
+          toast.success(
+            'Company created. Add a contact email next time to auto-create an employer login.'
+          );
+        }
       }
 
       setIsDialogOpen(false);
@@ -286,6 +326,80 @@ export default function CompaniesPage() {
   const openDeleteDialog = (company: Company) => {
     setSelectedCompany(company);
     setIsDeleteDialogOpen(true);
+  };
+
+  const openResetPasswordDialog = (company: Company) => {
+    setSelectedCompany(company);
+    setResetPassword('');
+    setConfirmResetPassword('');
+    setResetPasswordError('');
+    setIsResetPasswordDialogOpen(true);
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCompany) return;
+
+    setResetPasswordError('');
+    const parsed = resetPasswordSchema.safeParse({
+      password: resetPassword,
+      confirmPassword: confirmResetPassword
+    });
+    if (!parsed.success) {
+      setResetPasswordError(
+        parsed.error.issues[0]?.message || 'Invalid password'
+      );
+      return;
+    }
+
+    setIsResettingPassword(true);
+    try {
+      const result = await companyAPI.resetEmployerPassword(
+        selectedCompany._id,
+        parsed.data.password
+      );
+
+      if (result?.method === 'email_reset') {
+        if (result.emailSent) {
+          toast.success(
+            `Google-linked account: reset link sent to ${result.email}`
+          );
+        } else {
+          toast.error(
+            result.message ||
+              `Could not email reset link to ${result.email || 'employer'}`
+          );
+        }
+      } else if (result?.method === 'default_password') {
+        toast.success(
+          result.message ||
+            `Password restored to default${
+              result.defaultPassword ? `: ${result.defaultPassword}` : ''
+            }`,
+          { duration: 12000 }
+        );
+      } else if (result?.emailSent) {
+        toast.success(
+          result.message || `Password updated and emailed to ${result.email}`
+        );
+      } else {
+        toast.success(
+          result.message ||
+            `Password updated for ${result.email || selectedCompany.contactEmail}. Share it with the employer.`
+        );
+      }
+
+      setIsResetPasswordDialogOpen(false);
+      setResetPassword('');
+      setConfirmResetPassword('');
+    } catch (error: any) {
+      console.error('Error resetting employer password:', error);
+      toast.error(
+        error.response?.data?.message || 'Failed to reset employer password'
+      );
+    } finally {
+      setIsResettingPassword(false);
+    }
   };
 
   const openScoringDialog = async (company: Company) => {
@@ -419,243 +533,176 @@ export default function CompaniesPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50 p-6">
-      <div className="max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-4xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Company Management
-              </h1>
-              <p className="text-gray-600 mt-2">
-                Manage and organize company profiles
-              </p>
-            </div>
-            <Button
-              onClick={() => handleOpenDialog()}
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
-              <Plus className="h-4 w-4 mr-2" />
-              Add Company
-            </Button>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Companies"
+        description="Manage and organize company profiles"
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <DashboardStatCard label="Total Companies" value={companies.length} icon={Building2} />
+        <DashboardStatCard label="Government Agencies" value={companies.filter(c => c.isGovernment).length} icon={Shield} />
+        <DashboardStatCard label="Private Companies" value={companies.filter(c => !c.isGovernment).length} icon={Building2} />
+        <DashboardStatCard label="Verified" value={companies.filter(c => c.isVerified).length} icon={CheckCircle} />
+      </div>
+
+      <div className="dashboard-surface p-4 md:p-5">
+        <div className="flex items-center justify-between mb-4 gap-4">
+          <div className="relative w-72">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search companies..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              className="pl-10"
+            />
           </div>
+          <Button onClick={() => handleOpenDialog()} size="sm">
+            <Plus className="h-4 w-4 mr-2" />
+            Add Company
+          </Button>
         </div>
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
-          <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-gray-700">
-                Total Companies
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold text-gray-900">
-                {companies.length}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-gray-700">
-                Government Agencies
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold text-blue-600">
-                {companies.filter(c => c.isGovernment).length}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-gray-700">
-                Private Companies
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold text-purple-600">
-                {companies.filter(c => !c.isGovernment).length}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-gray-700">
-                Verified
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold text-green-600">
-                {companies.filter(c => c.isVerified).length}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Search and Table */}
-        <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle>Companies</CardTitle>
-                <CardDescription>
-                  View and manage all registered companies
-                </CardDescription>
-              </div>
-              <div className="relative w-72">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <Input
-                  placeholder="Search companies..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="pl-10"
-                />
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {loading ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-              </div>
-            ) : filteredCompanies.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
-                <Building2 className="h-12 w-12 mx-auto mb-3 text-gray-300" />
-                <p>No companies found</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Company</TableHead>
-                      <TableHead>Location</TableHead>
-                      <TableHead>Contact</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredCompanies.map(company => (
-                      <TableRow key={company._id}>
-                        <TableCell>
-                          <div className="flex items-center gap-3">
-                            {company.logo ? (
-                              <img
-                                src={company.logo}
-                                alt={company.name}
-                                className="w-10 h-10 rounded-lg object-cover"
-                              />
-                            ) : (
-                              <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center">
-                                <Building2 className="h-5 w-5 text-gray-400" />
-                              </div>
-                            )}
-                            <div>
-                              <p className="font-semibold">{company.name}</p>
-                              {company.website && (
-                                <a
-                                  href={company.website}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-xs text-blue-600 hover:underline flex items-center gap-1">
-                                  <Globe className="h-3 w-3" />
-                                  Website
-                                </a>
-                              )}
-                            </div>
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          </div>
+        ) : filteredCompanies.length === 0 ? (
+          <div className="text-center py-12 text-muted-foreground">
+            <Building2 className="h-12 w-12 mx-auto mb-3 text-muted-foreground/50" />
+            <p>No companies found</p>
+          </div>
+        ) : (
+          <div className="rounded-md border overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Company</TableHead>
+                  <TableHead>Location</TableHead>
+                  <TableHead>Contact</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredCompanies.map(company => (
+                  <TableRow key={company._id}>
+                    <TableCell>
+                      <div className="flex items-center gap-3">
+                        {company.logo ? (
+                          <img
+                            src={getUploadUrl(company.logo)}
+                            alt={company.name}
+                            className="w-10 h-10 rounded-lg object-cover"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
+                            <Building2 className="h-5 w-5 text-muted-foreground" />
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          {company.address?.city && company.address?.province ? (
-                            <div className="flex items-center gap-1 text-sm">
-                              <MapPin className="h-3 w-3 text-gray-400" />
-                              {company.address.city}, {company.address.province}
-                            </div>
-                          ) : (
-                            <span className="text-gray-400 text-sm">N/A</span>
+                        )}
+                        <div>
+                          <p className="font-semibold">{company.name}</p>
+                          {company.website && (
+                            <a
+                              href={company.website}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs text-primary hover:underline flex items-center gap-1">
+                              <Globe className="h-3 w-3" />
+                              Website
+                            </a>
                           )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1">
-                            {company.contactEmail && (
-                              <div className="flex items-center gap-1 text-xs">
-                                <Mail className="h-3 w-3 text-gray-400" />
-                                {company.contactEmail}
-                              </div>
-                            )}
-                            {company.contactPhone && (
-                              <div className="flex items-center gap-1 text-xs">
-                                <Phone className="h-3 w-3 text-gray-400" />
-                                {company.contactPhone}
-                              </div>
-                            )}
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {company.address?.city && company.address?.province ? (
+                        <div className="flex items-center gap-1 text-sm">
+                          <MapPin className="h-3 w-3 text-muted-foreground" />
+                          {company.address.city}, {company.address.province}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground text-sm">N/A</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="space-y-1">
+                        {company.contactEmail && (
+                          <div className="flex items-center gap-1 text-xs">
+                            <Mail className="h-3 w-3 text-muted-foreground" />
+                            {company.contactEmail}
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={company.isGovernment ? 'default' : 'secondary'}>
-                            {company.isGovernment ? 'Government' : 'Private'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          {company.isVerified ? (
-                            <Badge
-                              variant="default"
-                              className="bg-green-100 text-green-700">
-                              <CheckCircle className="h-3 w-3 mr-1" />
-                              Verified
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline">
-                              <AlertCircle className="h-3 w-3 mr-1" />
-                              Unverified
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-2">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => openScoringDialog(company)}
-                              title="Configure PDS Scoring">
-                              <Settings className="h-4 w-4 text-blue-600" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleOpenDialog(company)}>
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => openDeleteDialog(company)}
-                              className="text-red-600 hover:text-red-700 hover:bg-red-50">
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                        )}
+                        {company.contactPhone && (
+                          <div className="flex items-center gap-1 text-xs">
+                            <Phone className="h-3 w-3 text-muted-foreground" />
+                            {company.contactPhone}
                           </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={company.isGovernment ? 'default' : 'secondary'}>
+                        {company.isGovernment ? 'Government' : 'Private'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {company.isVerified ? (
+                        <Badge variant="default" className="bg-green-100 text-green-700">
+                          <CheckCircle className="h-3 w-3 mr-1" />
+                          Verified
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline">
+                          <AlertCircle className="h-3 w-3 mr-1" />
+                          Unverified
+                        </Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openScoringDialog(company)}
+                          title="Configure PDS Scoring">
+                          <Settings className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openResetPasswordDialog(company)}
+                          title="Reset employer password">
+                          <KeyRound className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleOpenDialog(company)}>
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openDeleteDialog(company)}
+                          className="text-destructive hover:text-destructive hover:bg-destructive/10">
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
       </div>
 
       {/* Add/Edit Company Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent size="full">
+          <DialogHeader className="shrink-0 border-b px-6 pb-4 pt-6">
             <DialogTitle>
               {selectedCompany ? 'Edit Company' : 'Add New Company'}
             </DialogTitle>
@@ -665,8 +712,8 @@ export default function CompaniesPage() {
                 : 'Fill in the details to create a new company'}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSubmit}>
-            <div className="space-y-4 py-4">
+          <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+            <DialogBody className="space-y-4">
               {/* Company Name */}
               <div className="space-y-2">
                 <Label htmlFor="name">
@@ -767,7 +814,13 @@ export default function CompaniesPage() {
                 <Label className="text-base font-semibold">Contact Information</Label>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="contactEmail">Email</Label>
+                    <Label htmlFor="contactEmail">
+                      Email{' '}
+                      <span className="text-xs font-normal text-muted-foreground">
+                        (creates employer login; sends verification + default
+                        password Employer@123)
+                      </span>
+                    </Label>
                     <Input
                       id="contactEmail"
                       type="email"
@@ -883,7 +936,7 @@ export default function CompaniesPage() {
                       type="file"
                       id="documents"
                       multiple
-                      accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+                      accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp,.tif,.tiff,.heic,.heif,.avif,.doc,.docx"
                       onChange={handleDocumentUpload}
                       className="hidden"
                     />
@@ -942,9 +995,9 @@ export default function CompaniesPage() {
                   )}
                 </div>
               </div>
-            </div>
+            </DialogBody>
 
-            <DialogFooter>
+            <DialogFooter className="shrink-0 border-t px-6 py-4 sm:justify-end">
               <Button
                 type="button"
                 variant="outline"
@@ -992,16 +1045,107 @@ export default function CompaniesPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Scoring Configuration Dialog */}
-      <Dialog open={isScoringDialogOpen} onOpenChange={setIsScoringDialogOpen}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+      {/* Reset Employer Password Dialog */}
+      <Dialog
+        open={isResetPasswordDialogOpen}
+        onOpenChange={open => {
+          setIsResetPasswordDialogOpen(open);
+          if (!open) {
+            setResetPassword('');
+            setConfirmResetPassword('');
+            setResetPasswordError('');
+          }
+        }}>
+        <DialogContent>
           <DialogHeader>
+            <DialogTitle>Reset employer password</DialogTitle>
+            <DialogDescription>
+              Set a new password for{' '}
+              <strong>{selectedCompany?.name}</strong>
+              {selectedCompany?.contactEmail
+                ? ` (${selectedCompany.contactEmail})`
+                : ''}
+              . Verified Google-linked accounts get a reset email instead.
+              Accounts with no email or that are still unverified are restored
+              to the default password (Employer@123).
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleResetPassword} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="resetPassword">New password</Label>
+              <Input
+                id="resetPassword"
+                type="password"
+                autoComplete="new-password"
+                value={resetPassword}
+                onChange={e => setResetPassword(e.target.value)}
+                placeholder="Enter new password"
+                disabled={isResettingPassword}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="confirmResetPassword">Confirm password</Label>
+              <Input
+                id="confirmResetPassword"
+                type="password"
+                autoComplete="new-password"
+                value={confirmResetPassword}
+                onChange={e => setConfirmResetPassword(e.target.value)}
+                placeholder="Confirm new password"
+                disabled={isResettingPassword}
+              />
+            </div>
+
+            {resetPasswordError && (
+              <Alert variant="destructive">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription>{resetPasswordError}</AlertDescription>
+              </Alert>
+            )}
+
+            <Alert className="bg-blue-50 border-blue-200">
+              <AlertCircle className="h-4 w-4 text-blue-600" />
+              <AlertDescription className="text-blue-800 text-sm">
+                For verified local accounts, password must be at least 8
+                characters with upper, lower, number, and special character.
+                Unverified / no-email accounts keep Employer@123. Verified
+                Google accounts receive a reset link by email.
+              </AlertDescription>
+            </Alert>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsResetPasswordDialogOpen(false)}
+                disabled={isResettingPassword}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isResettingPassword}>
+                {isResettingPassword ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Resetting…
+                  </>
+                ) : (
+                  'Reset password'
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isScoringDialogOpen} onOpenChange={setIsScoringDialogOpen}>
+        <DialogContent size="full">
+          <DialogHeader className="shrink-0 border-b px-6 pb-4 pt-6">
             <DialogTitle>PDS Scoring Configuration - {selectedCompany?.name}</DialogTitle>
             <DialogDescription>
               Choose how this company's jobs will evaluate applicants
             </DialogDescription>
           </DialogHeader>
-          
+
+          <DialogBody>
           {scoringConfig !== null && (
             <div className="space-y-6">
               {/* Mode Selector */}
@@ -1134,8 +1278,9 @@ export default function CompaniesPage() {
               )}
             </div>
           )}
+          </DialogBody>
         </DialogContent>
       </Dialog>
-    </div>
+    </DashboardShell>
   );
 }

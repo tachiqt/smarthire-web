@@ -34,6 +34,12 @@ import {
 } from 'lucide-react';
 import { documentAPI } from '@/lib/api-service';
 import { toast } from 'sonner';
+import { Loader2 } from 'lucide-react';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 interface ParsingStats {
   totalDocuments: number;
@@ -196,135 +202,44 @@ export default function AIParsingPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        {/* Background Blobs */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
-          <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '4s' }}></div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
-        <div className="flex items-center justify-center h-full relative z-10">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">
-              Loading AI parsing data...
-            </p>
-          </div>
-        </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-16 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Brain className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                AI Document Parsing
-              </h1>
-              <p className="text-sm text-gray-600">
-                Monitor and manage AI-powered document processing
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchParsingData}
-              className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
+    <DashboardShell>
+      <DashboardPageHeader
+        title="AI Parsing"
+        description="Monitor and manage AI-powered document processing"
+      />
+
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+        <DashboardStatCard label="Total Documents" value={stats.totalDocuments} icon={FileText} hint={`${stats.processedToday} processed today`} />
+        <DashboardStatCard label="Success Rate" value={`${stats.successRate}%`} icon={Target} hint="Processing accuracy" />
+        <DashboardStatCard label="Pending Documents" value={stats.pendingDocuments} icon={Clock} hint="Awaiting processing" />
+        <DashboardStatCard label="Avg Processing Time" value={`${stats.averageProcessingTime}s`} icon={Activity} hint="Per document" />
+      </div>
+
+      <div className="dashboard-surface p-4 md:p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold">Processing Queue</h2>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={fetchParsingData}>
               <RefreshCw className="h-4 w-4 mr-2" />
               Refresh Data
             </Button>
-            <Button
-              size="sm"
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+            <Button size="sm">
               <Zap className="h-4 w-4 mr-2" />
               Process Queue
             </Button>
           </div>
         </div>
-      </header>
-
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container px-6 py-8 space-y-8">
-          {/* Stats Cards */}
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Total Documents
-                </CardTitle>
-                <FileText className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {stats.totalDocuments}
-                </div>
-                <p className="text-xs text-blue-600">
-                  {stats.processedToday} processed today
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Success Rate
-                </CardTitle>
-                <Target className="h-5 w-5 text-green-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {stats.successRate}%
-                </div>
-                <p className="text-xs text-green-600">Processing accuracy</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Pending Documents
-                </CardTitle>
-                <Clock className="h-5 w-5 text-yellow-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {stats.pendingDocuments}
-                </div>
-                <p className="text-xs text-yellow-600">Awaiting processing</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Avg Processing Time
-                </CardTitle>
-                <Activity className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {stats.averageProcessingTime}s
-                </div>
-                <p className="text-xs text-purple-600">Per document</p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Processing Queue */}
-          <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
+        {/* Processing Queue */}
+        <Card className="dashboard-surface border-0 shadow-none">
             <CardHeader>
               <CardTitle className="text-xl font-semibold flex items-center gap-2">
                 <BarChart3 className="h-5 w-5 text-blue-600" />
@@ -347,7 +262,7 @@ export default function AIParsingPage() {
                       key={doc._id}
                       className="flex items-center justify-between p-4 rounded-xl border border-white/50 bg-white/40 backdrop-blur-sm hover:bg-white/60 hover:shadow-lg transition-all duration-300">
                       <div className="flex items-center gap-4">
-                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
+                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] shadow-lg">
                           <FileText className="h-6 w-6 text-white" />
                         </div>
                         <div className="flex-1 min-w-0">
@@ -524,9 +439,8 @@ export default function AIParsingPage() {
               </CardContent>
             </Card>
           </div>
-        </div>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }
 

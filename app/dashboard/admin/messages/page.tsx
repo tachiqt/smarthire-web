@@ -30,6 +30,11 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import messageAPI from '@/lib/api/messageAPI';
+import { Loader2 } from 'lucide-react';
+import {
+  DashboardShell,
+  DashboardPageHeader
+} from '@/components/dashboard-shell';
 import {
   Select,
   SelectContent,
@@ -474,7 +479,7 @@ export default function AdminMessagesPage() {
   const getRoleBadgeColor = (role: string) => {
     switch (role) {
       case 'admin':
-        return 'bg-purple-100 text-purple-700 border-purple-200';
+        return 'bg-secondary text-primary border-border';
       case 'employer':
         return 'bg-blue-100 text-blue-700 border-blue-200';
       case 'applicant':
@@ -494,73 +499,42 @@ export default function AdminMessagesPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
-        <div className="flex items-center justify-center h-full relative z-10">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">Loading messages...</p>
-          </div>
-        </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-      {/* Background Blobs */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-        <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '2s' }}></div>
-        <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '4s' }}></div>
-      </div>
-
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10 px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <MessageSquare className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Messages
-              </h1>
-              <p className="text-sm text-gray-600">Admin messaging center</p>
-            </div>
-          </div>
-          <Button
-            onClick={() => setShowNewMessageModal(true)}
-            size="sm"
-            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
-            <Plus className="h-4 w-4 mr-2" />
-            New Message
-          </Button>
-        </div>
-      </header>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Messages"
+        description="Admin messaging center"
+      />
 
       {/* Main Messenger Layout */}
-      <div className="flex-1 flex overflow-hidden relative z-10">
-        {/* Left Sidebar - Conversations List */}
-        <div className="w-80 border-r border-white/50 bg-white/60 backdrop-blur-xl flex flex-col">
+      <div className="dashboard-surface h-[calc(100vh-14rem)] min-h-[500px] overflow-hidden rounded-lg">
+        <div className="flex h-full">
+          {/* Left Sidebar - Conversations List */}
+          <div className="flex w-80 flex-col border-r">
           {/* Search */}
-          <div className="p-4 border-b border-white/30">
+          <div className="space-y-3 border-b border-border/60 p-4">
+            <Button
+              onClick={() => setShowNewMessageModal(true)}
+              size="sm"
+              className="w-full">
+              <Plus className="mr-2 h-4 w-4" />
+              New Message
+            </Button>
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 placeholder="Search conversations..."
-                className="pl-10 bg-white/80 border-white/50 focus:bg-white"
+                className="pl-10"
               />
             </div>
           </div>
@@ -597,7 +571,7 @@ export default function AdminMessagesPage() {
                   }`}>
                   <div className="relative">
                     <Avatar className="h-12 w-12">
-                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-purple-500 text-white font-semibold">
+                      <AvatarFallback className="bg-gradient-to-br from-primary to-primary text-white font-semibold">
                         {getInitials(conversation.userName)}
                       </AvatarFallback>
                     </Avatar>
@@ -662,7 +636,7 @@ export default function AdminMessagesPage() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <Avatar className="h-10 w-10">
-                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-purple-500 text-white font-semibold">
+                      <AvatarFallback className="bg-gradient-to-br from-primary to-primary text-white font-semibold">
                         {getInitials(selectedConversation.userName)}
                       </AvatarFallback>
                     </Avatar>
@@ -746,7 +720,7 @@ export default function AdminMessagesPage() {
                       }`}>
                       {!isOwnMessage && showAvatar && (
                         <Avatar className="h-8 w-8">
-                          <AvatarFallback className="bg-gradient-to-br from-blue-500 to-purple-500 text-white text-xs font-semibold">
+                          <AvatarFallback className="bg-gradient-to-br from-primary to-primary text-white text-xs font-semibold">
                             {getInitials(
                               `${message.senderId.firstName} ${message.senderId.lastName}`
                             )}
@@ -762,7 +736,7 @@ export default function AdminMessagesPage() {
                         <div
                           className={`rounded-2xl px-4 py-2 ${
                             isOwnMessage
-                              ? 'bg-gradient-to-r from-blue-600 to-blue-700 text-white'
+                              ? 'bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white'
                               : 'bg-white/80 backdrop-blur-sm border border-white/50 text-gray-900'
                           }`}>
                           {index === 0 ||
@@ -827,7 +801,7 @@ export default function AdminMessagesPage() {
                   <Button
                     onClick={handleSendMessage}
                     disabled={!messageInput.trim()}
-                    className="rounded-full h-10 w-10 p-0 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                    className="rounded-full h-10 w-10 p-0 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                     <Send className="h-4 w-4" />
                   </Button>
                 </div>
@@ -847,6 +821,7 @@ export default function AdminMessagesPage() {
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {/* New Message Modal */}
@@ -943,7 +918,7 @@ export default function AdminMessagesPage() {
                               className="p-3 hover:bg-blue-50 cursor-pointer transition-colors">
                               <div className="flex items-center gap-3">
                                 <Avatar className="h-8 w-8">
-                                  <AvatarFallback className="bg-gradient-to-br from-blue-500 to-purple-500 text-white text-xs">
+                                  <AvatarFallback className="bg-gradient-to-br from-primary to-primary text-white text-xs">
                                     {getInitials(
                                       `${user.firstName} ${user.lastName}`
                                     )}
@@ -1075,7 +1050,7 @@ export default function AdminMessagesPage() {
                 </Button>
                 <Button
                   onClick={handleComposeMessage}
-                  className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                  className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                   <Send className="mr-2 h-4 w-4" />
                   Send Message
                 </Button>
@@ -1084,7 +1059,7 @@ export default function AdminMessagesPage() {
           </Card>
         </div>
       )}
-    </div>
+    </DashboardShell>
   );
 }
 

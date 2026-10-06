@@ -37,6 +37,12 @@ import {
 } from 'lucide-react';
 import { userAPI } from '@/lib/api-service';
 import { toast } from 'sonner';
+import { Loader2 } from 'lucide-react';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 interface Newsletter {
   _id: string;
@@ -269,133 +275,47 @@ export default function NewsletterPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        {/* Background Blobs */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
-          <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '4s' }}></div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
-        <div className="flex items-center justify-center h-full relative z-10">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">
-              Loading newsletter data...
-            </p>
-          </div>
-        </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-16 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Mail className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Newsletter Management
-              </h1>
-              <p className="text-sm text-gray-600">
-                Create and manage email newsletters and campaigns
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchNewsletterData}
-              className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Newsletter"
+        description="Create and manage email newsletters and campaigns"
+      />
+
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+        <DashboardStatCard label="Total Newsletters" value={newsletters.length} icon={Mail} hint="All campaigns" />
+        <DashboardStatCard label="Sent" value={newsletters.filter(n => n.status === 'sent').length} icon={Send} hint="Successful sends" />
+        <DashboardStatCard label="Open Rate" value="78%" icon={Eye} hint="Average open rate" />
+        <DashboardStatCard label="Click Rate" value="24%" icon={TrendingUp} hint="Average click rate" />
+      </div>
+
+      <div className="dashboard-surface p-4 md:p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold">Newsletters</h2>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={fetchNewsletterData}>
               <RefreshCw className="h-4 w-4 mr-2" />
               Refresh
             </Button>
-            <Button
-              size="sm"
-              onClick={() => setActiveTab('compose')}
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+            <Button size="sm" onClick={() => setActiveTab('compose')}>
               <Plus className="h-4 w-4 mr-2" />
               New Newsletter
             </Button>
           </div>
         </div>
-      </header>
-
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container px-6 py-8 space-y-8">
-          {/* Stats Cards */}
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Total Newsletters
-                </CardTitle>
-                <Mail className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {newsletters.length}
-                </div>
-                <p className="text-xs text-blue-600">All campaigns</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Sent This Month
-                </CardTitle>
-                <Send className="h-5 w-5 text-green-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {newsletters.filter(n => n.status === 'sent').length}
-                </div>
-                <p className="text-xs text-green-600">Successful sends</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Open Rate
-                </CardTitle>
-                <Eye className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">78%</div>
-                <p className="text-xs text-purple-600">Average open rate</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Click Rate
-                </CardTitle>
-                <TrendingUp className="h-5 w-5 text-orange-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">24%</div>
-                <p className="text-xs text-orange-600">Average click rate</p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Newsletter Tabs */}
-          <Tabs
-            value={activeTab}
-            onValueChange={setActiveTab}
-            className="space-y-6">
+        {/* Newsletter Tabs */}
+        <Tabs
+          value={activeTab}
+          onValueChange={setActiveTab}
+          className="space-y-6">
             <TabsList className="grid w-full grid-cols-4 bg-white/60 backdrop-blur-sm border border-white/50">
               <TabsTrigger
                 value="compose"
@@ -560,7 +480,7 @@ export default function NewsletterPage() {
                   <div className="flex gap-4">
                     <Button
                       onClick={saveNewsletter}
-                      className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                      className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                       <FileText className="h-4 w-4 mr-2" />
                       Save as Draft
                     </Button>
@@ -599,7 +519,7 @@ export default function NewsletterPage() {
                         key={newsletter._id}
                         className="flex items-center justify-between p-4 rounded-xl border border-white/50 bg-white/40 backdrop-blur-sm hover:bg-white/60 hover:shadow-lg transition-all duration-300">
                         <div className="flex items-center gap-4">
-                          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
+                          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] shadow-lg">
                             <Mail className="h-6 w-6 text-white" />
                           </div>
                           <div className="flex-1 min-w-0">
@@ -709,7 +629,7 @@ export default function NewsletterPage() {
                   </div>
                   <Button
                     size="sm"
-                    className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                    className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                     <Plus className="h-4 w-4 mr-2" />
                     New Template
                   </Button>
@@ -720,7 +640,7 @@ export default function NewsletterPage() {
                       key={template._id}
                       className="flex items-center justify-between p-4 rounded-xl border border-white/50 bg-white/40 backdrop-blur-sm hover:bg-white/60 hover:shadow-lg transition-all duration-300">
                       <div className="flex items-center gap-4">
-                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-purple-500 to-purple-600 shadow-lg">
+                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] shadow-lg">
                           <FileText className="h-6 w-6 text-white" />
                         </div>
                         <div className="flex-1 min-w-0">
@@ -731,7 +651,7 @@ export default function NewsletterPage() {
                             {template.subject}
                           </p>
                           <div className="flex items-center gap-2 mt-1">
-                            <Badge className="bg-purple-100 text-purple-700 text-xs">
+                            <Badge className="bg-secondary text-primary text-xs">
                               {template.category}
                             </Badge>
                             <span className="text-xs text-gray-500">
@@ -849,7 +769,7 @@ export default function NewsletterPage() {
                           <span className="text-sm text-gray-700">
                             Active Subscribers
                           </span>
-                          <span className="text-sm font-semibold text-purple-600">
+                          <span className="text-sm font-semibold text-primary">
                             1,180
                           </span>
                         </div>
@@ -860,9 +780,8 @@ export default function NewsletterPage() {
               </Card>
             </TabsContent>
           </Tabs>
-        </div>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }
 

@@ -12,7 +12,8 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogFooter
+  DialogFooter,
+  DialogBody
 } from '@/components/ui/dialog';
 import {
   Select,
@@ -41,6 +42,11 @@ import {
   Target
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 export default function EmailMarketingPage() {
   const [campaigns, setCampaigns] = useState<any[]>([]);
@@ -261,7 +267,7 @@ export default function EmailMarketingPage() {
 
   const getTypeBadge = (type: string) => {
     const colors: any = {
-      newsletter: 'bg-purple-100 text-purple-700',
+      newsletter: 'bg-secondary text-primary',
       job_alert: 'bg-blue-100 text-blue-700',
       reminder: 'bg-orange-100 text-orange-700',
       announcement: 'bg-green-100 text-green-700',
@@ -277,112 +283,45 @@ export default function EmailMarketingPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-            Email Marketing
-          </h1>
-          <p className="text-gray-600 mt-1">
-            Create and manage email campaigns for job alerts, newsletters, and announcements
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            onClick={() => setIsTestModalOpen(true)}
-            className="bg-white">
-            <Mail className="h-4 w-4 mr-2" />
-            Send Test Email
-          </Button>
-          <Button
-            onClick={() => {
-              resetForm();
-              setIsModalOpen(true);
-            }}
-            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
-            <Plus className="h-4 w-4 mr-2" />
-            Create Campaign
-          </Button>
-        </div>
-      </div>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Email"
+        description="Create and manage email campaigns for job alerts, newsletters, and announcements"
+      />
 
-      {/* Statistics */}
       {stats && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <Card className="bg-gradient-to-br from-blue-50 to-blue-100 border-blue-200">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-blue-600">Total Campaigns</p>
-                  <p className="text-3xl font-bold text-blue-900 mt-2">
-                    {stats.totalCampaigns}
-                  </p>
-                </div>
-                <BarChart3 className="h-12 w-12 text-blue-600 opacity-50" />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-gradient-to-br from-green-50 to-green-100 border-green-200">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-green-600">Emails Sent</p>
-                  <p className="text-3xl font-bold text-green-900 mt-2">
-                    {stats.totalEmailsSent}
-                  </p>
-                </div>
-                <Send className="h-12 w-12 text-green-600 opacity-50" />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-gradient-to-br from-purple-50 to-purple-100 border-purple-200">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-purple-600">Success Rate</p>
-                  <p className="text-3xl font-bold text-purple-900 mt-2">
-                    {stats.successRate}%
-                  </p>
-                </div>
-                <TrendingUp className="h-12 w-12 text-purple-600 opacity-50" />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-gradient-to-br from-orange-50 to-orange-100 border-orange-200">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-orange-600">Scheduled</p>
-                  <p className="text-3xl font-bold text-orange-900 mt-2">
-                    {stats.scheduledCampaigns}
-                  </p>
-                </div>
-                <Calendar className="h-12 w-12 text-orange-600 opacity-50" />
-              </div>
-            </CardContent>
-          </Card>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <DashboardStatCard label="Total Campaigns" value={stats.totalCampaigns} icon={BarChart3} />
+          <DashboardStatCard label="Emails Sent" value={stats.totalEmailsSent} icon={Send} />
+          <DashboardStatCard label="Success Rate" value={`${stats.successRate}%`} icon={TrendingUp} />
+          <DashboardStatCard label="Scheduled" value={stats.scheduledCampaigns} icon={Calendar} />
         </div>
       )}
 
-      {/* Campaigns List */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Campaigns</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {campaigns.length === 0 ? (
+      <div className="dashboard-surface p-4 md:p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold">Campaigns</h2>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => setIsTestModalOpen(true)}>
+              <Mail className="h-4 w-4 mr-2" />
+              Send Test Email
+            </Button>
+            <Button size="sm" onClick={() => { resetForm(); setIsModalOpen(true); }}>
+              <Plus className="h-4 w-4 mr-2" />
+              Create Campaign
+            </Button>
+          </div>
+        </div>
+        {campaigns.length === 0 ? (
             <div className="text-center py-12">
               <Mail className="h-16 w-16 text-gray-300 mx-auto mb-4" />
               <p className="text-gray-600 text-lg">No campaigns yet</p>
@@ -482,18 +421,17 @@ export default function EmailMarketingPage() {
               ))}
             </div>
           )}
-        </CardContent>
-      </Card>
+      </div>
 
       {/* Create/Edit Campaign Modal */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent size="full">
+          <DialogHeader className="shrink-0 border-b px-6 pb-4 pt-6">
             <DialogTitle>
               {editingCampaign ? 'Edit Campaign' : 'Create New Campaign'}
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          <DialogBody className="space-y-4">
             <div>
               <label className="text-sm font-medium mb-2 block">Campaign Name</label>
               <Input
@@ -683,8 +621,8 @@ export default function EmailMarketingPage() {
                 </SelectContent>
               </Select>
             </div>
-          </div>
-          <DialogFooter>
+          </DialogBody>
+          <DialogFooter className="shrink-0 border-t px-6 py-4 sm:justify-end">
             <Button variant="outline" onClick={() => setIsModalOpen(false)}>
               Cancel
             </Button>
@@ -754,6 +692,6 @@ export default function EmailMarketingPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </DashboardShell>
   );
 }

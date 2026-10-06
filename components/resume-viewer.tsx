@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Card,
   CardContent,
@@ -42,27 +42,171 @@ import {
   FileDown
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  countAllSkills,
+  getSkillCategories,
+  getSkillsSectionTitle,
+  normalizeResumeSkills,
+  shouldHideSkillSubgroups,
+  usesLegacySkillFormat
+} from '@/lib/resume-skills';
 
 interface ResumeViewerProps {
   resumeData: any;
   metadata?: any;
   onClose?: () => void;
+  defaultTab?: string;
+}
+
+function buildAtsImprovementPlan(resumeData: any) {
+  const opt = resumeData?.atsOptimization || {};
+  const suggestions: { priority: 'high' | 'medium' | 'low'; title: string; detail: string }[] =
+    [];
+
+  const aiSuggestions: string[] = Array.isArray(opt.suggestions)
+    ? opt.suggestions.filter(Boolean)
+    : [];
+
+  aiSuggestions.forEach(s => {
+    suggestions.push({
+      priority: 'high',
+      title: 'AI recommendation',
+      detail: s
+    });
+  });
+
+  const contact = resumeData?.personalInfo || {};
+  if (!contact.email) {
+    suggestions.push({
+      priority: 'high',
+      title: 'Add a professional email',
+      detail:
+        'ATS and recruiters need an email field at the top of your resume. Missing contact blocks many automated pipelines.'
+    });
+  }
+  if (!contact.phone) {
+    suggestions.push({
+      priority: 'medium',
+      title: 'Include a phone number',
+      detail:
+        'Many employers filter or call candidates quickly. A clear phone line improves reachability after ATS shortlisting.'
+    });
+  }
+  if (!resumeData?.professionalSummary || resumeData.professionalSummary.length < 80) {
+    suggestions.push({
+      priority: 'high',
+      title: 'Strengthen your professional summary',
+      detail:
+        'Write 3–5 sentences covering your target role, years of experience, top skills, and one measurable outcome. ATS systems heavily weight this section for keyword matches.'
+    });
+  }
+  if (!(resumeData?.workExperience || []).length) {
+    suggestions.push({
+      priority: 'high',
+      title: 'Add work experience entries',
+      detail:
+        'Without dated roles, ATS match scores drop sharply. List position, company, dates, and 3–6 achievement bullets with metrics where possible.'
+    });
+  } else {
+    const thinBullets = (resumeData.workExperience || []).filter(
+      (w: any) => !(w.achievements || []).length
+    );
+    if (thinBullets.length) {
+      suggestions.push({
+        priority: 'high',
+        title: 'Add achievement bullets under experience',
+        detail: `${thinBullets.length} role(s) have no achievements. Prefer “Action + metric + result” (e.g. “Reduced inference latency 35% using …”).`
+      });
+    }
+  }
+  if (!(resumeData?.education || []).length) {
+    suggestions.push({
+      priority: 'medium',
+      title: 'List education clearly',
+      detail:
+        'Include degree, school, and graduation year. For computing roles, list BS Information Technology / related fields so ATS does not under-score your background.'
+    });
+  }
+  const techCount = countAllSkills(resumeData);
+  if (techCount < 5) {
+    suggestions.push({
+      priority: 'medium',
+      title: 'Expand professional skills keywords',
+      detail:
+        'Add tools and skills you actually used in your field. ATS keyword matching prefers exact skill names over soft descriptions.'
+    });
+  }
+  if (!(resumeData?.coreCompetencies || []).length) {
+    suggestions.push({
+      priority: 'low',
+      title: 'Add core competencies',
+      detail:
+        'A short list of 6–12 role phrases (e.g. Generative AI, Model Deployment) helps recency and industry keyword density.'
+    });
+  }
+  if (!(resumeData?.certifications || []).length) {
+    suggestions.push({
+      priority: 'low',
+      title: 'Certifications boost credibility',
+      detail:
+        'If you have cloud, security, or vendor certs, add name + issuer + year. They are easy ATS keywords and help ranking for technical openings.'
+    });
+  }
+  const score = opt.atsScore ?? 0;
+  if (score > 0 && score < 80) {
+    suggestions.push({
+      priority: 'medium',
+      title: 'Aim for 80+ ATS score before applying',
+      detail:
+        'Scores under 80 often mean missing sections or weak keywords. Reprocess after edits so the structured ATS resume updates.'
+    });
+  }
+
+  // de-dupe by detail text
+  const seen = new Set<string>();
+  return suggestions.filter(s => {
+    const key = s.detail.slice(0, 80);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function ResumeViewer({
-  resumeData,
+  resumeData: rawResumeData,
   metadata,
-  onClose
+  onClose,
+  defaultTab = 'preview'
 }: ResumeViewerProps) {
-  console.log('ResumeViewer render:', {
-    hasResumeData: !!resumeData,
-    hasMetadata: !!metadata,
-    resumeDataKeys: resumeData ? Object.keys(resumeData) : [],
-    metadataKeys: metadata ? Object.keys(metadata) : []
-  });
-  const [activeTab, setActiveTab] = useState('preview');
-  const [selectedTemplate, setSelectedTemplate] = useState('modern');
-  const [fontSize, setFontSize] = useState('medium');
+  const [activeTab, setActiveTab] = useState(defaultTab);
+  const resumeData = useMemo(
+    () => normalizeResumeSkills(rawResumeData) || rawResumeData,
+    [rawResumeData]
+  );
+  const skillCategories = useMemo(
+    () => getSkillCategories(resumeData),
+    [resumeData]
+  );
+  const skillsSectionTitle = useMemo(
+    () => getSkillsSectionTitle(resumeData),
+    [resumeData]
+  );
+  const legacySkillFormat = useMemo(
+    () => usesLegacySkillFormat(rawResumeData),
+    [rawResumeData]
+  );
+  const flatSkillsLayout = useMemo(
+    () => shouldHideSkillSubgroups(skillCategories),
+    [skillCategories]
+  );
+  const improvementPlan = useMemo(
+    () => buildAtsImprovementPlan(resumeData),
+    [resumeData]
+  );
+
+  useEffect(() => {
+    if (defaultTab) setActiveTab(defaultTab);
+  }, [defaultTab, resumeData]);
 
   if (!resumeData) {
     return (
@@ -208,6 +352,29 @@ export function ResumeViewer({
       }
 
       ${
+        skillCategories.length > 0
+          ? `
+        <div class="section">
+          <div class="section-title">${skillsSectionTitle}</div>
+          ${
+            flatSkillsLayout
+              ? `<p>${skillCategories[0].skills.join(', ')}</p>`
+              : skillCategories
+                  .map(
+                    cat => `
+            <div style="margin-bottom:8px">
+              <strong>${cat.name}:</strong>
+              ${cat.skills.join(', ')}
+            </div>`
+                  )
+                  .join('')
+          }
+        </div>
+      `
+          : ''
+      }
+
+      ${
         resumeData.certifications && resumeData.certifications.length > 0
           ? `
         <div class="section">
@@ -217,11 +384,67 @@ export function ResumeViewer({
               cert => `
             <div class="education-item">
               <div class="job-title">${cert.name || 'Certification'}</div>
-              <div class="company">${cert.issuer || 'Issuer'}</div>
-              <div class="date">${cert.dateObtained || 'Date'}</div>
+              <div class="company">${cert.issuer || 'Issuer'}${
+                cert.credentialId ? ` · ID: ${cert.credentialId}` : ''
+              }</div>
+              <div class="date">${cert.dateObtained || cert.date || 'Date'}${
+                cert.expiryDate ? ` · Expires: ${cert.expiryDate}` : ''
+              }</div>
             </div>
           `
             )
+            .join('')}
+        </div>
+      `
+          : ''
+      }
+
+      ${
+        resumeData.projects && resumeData.projects.length > 0
+          ? `
+        <div class="section">
+          <div class="section-title">Projects</div>
+          ${resumeData.projects
+            .map(project => {
+              const name =
+                typeof project === 'string'
+                  ? project.split(/[:\-–]/)[0]?.trim() || 'Project'
+                  : project.name || project.title || 'Project';
+              const lists = [
+                project?.bullets,
+                project?.achievements,
+                project?.highlights
+              ].filter(Array.isArray);
+              let bullets = lists.flat().map(String).filter(Boolean);
+              if (!bullets.length) {
+                const text =
+                  typeof project === 'string'
+                    ? project
+                    : project.description || project.summary || '';
+                if (text) {
+                  const parts = String(text)
+                    .split(/\n|•|;|(?<=\.)\s+(?=[A-Z])/)
+                    .map(s => s.replace(/^[-*]\s*/, '').trim())
+                    .filter(s => s.length > 8);
+                  bullets = parts.length > 1 ? parts : [String(text).trim()];
+                }
+              }
+              const tech = Array.isArray(project?.technologies)
+                ? project.technologies.join(', ')
+                : '';
+              return `
+            <div class="education-item">
+              <div class="job-title">${name}</div>
+              ${tech ? `<div class="company">${tech}</div>` : ''}
+              ${
+                bullets.length
+                  ? `<ul class="achievements">${bullets
+                      .map(b => `<li>${b}</li>`)
+                      .join('')}</ul>`
+                  : ''
+              }
+            </div>`;
+            })
             .join('')}
         </div>
       `
@@ -311,69 +534,32 @@ export function ResumeViewer({
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto p-6 space-y-6">
-      {/* PDS Score Card */}
-      {/* {resumeData.atsOptimization && (
-        <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-4">
-                <div className="flex items-center gap-2">
-                  <TrendingUp className="h-6 w-6 text-blue-600 group-hover:scale-110 transition-transform" />
-                  <span className="font-semibold text-gray-900">PDS Score</span>
-                </div>
-                <Badge
-                  className={`text-lg px-4 py-2 ${getATSColor(
-                    resumeData.atsOptimization.atsScore
-                  )}`}>
-                  {resumeData.atsOptimization.atsScore}/100
-                </Badge>
-              </div>
-              <div className="text-right">
-                <p className="text-sm text-gray-600">
-                  Industry: {resumeData.metadata?.targetIndustry || 'General'}
-                </p>
-                <p className="text-sm text-gray-600">
-                  Keywords: {resumeData.metadata?.keywordCount || 0}
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )} */}
-
-      {/* Main Content Tabs */}
+    <div className="mx-auto w-full max-w-none px-4 py-5 md:px-8 md:py-6">
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-4 bg-white/60 backdrop-blur-sm border border-white/50 shadow-lg">
+        <TabsList className="mb-5 grid h-11 w-full max-w-xl grid-cols-3 rounded-xl bg-muted/70 p-1">
           <TabsTrigger
             value="preview"
-            className="flex items-center gap-2 data-[state=active]:bg-white/80 data-[state=active]:shadow-md transition-all duration-300">
+            className="gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:shadow-sm">
             <Eye className="h-4 w-4" />
             Preview
           </TabsTrigger>
           <TabsTrigger
             value="formatted"
-            className="flex items-center gap-2 data-[state=active]:bg-white/80 data-[state=active]:shadow-md transition-all duration-300">
+            className="gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:shadow-sm">
             <FileText className="h-4 w-4" />
             Formatted
           </TabsTrigger>
-          {/* <TabsTrigger
-            value="raw"
-            className="flex items-center gap-2 data-[state=active]:bg-white/80 data-[state=active]:shadow-md transition-all duration-300">
-            <FileCode className="h-4 w-4" />
-            Raw Data
-          </TabsTrigger> */}
           <TabsTrigger
             value="optimization"
-            className="flex items-center gap-2 data-[state=active]:bg-white/80 data-[state=active]:shadow-md transition-all duration-300">
-            <Settings className="h-4 w-4" />
+            className="gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:shadow-sm">
+            <TrendingUp className="h-4 w-4" />
             ATS Analysis
           </TabsTrigger>
         </TabsList>
 
         {/* Preview Tab */}
-        <TabsContent value="preview" className="space-y-6">
-          <div className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1 rounded-3xl p-8">
+        <TabsContent value="preview" className="mt-0 space-y-6">
+          <div className="rounded-2xl border border-border/70 bg-white p-6 shadow-sm md:p-10">
             {/* Personal Information */}
             <div className="text-center mb-8">
               <h1 className="text-3xl font-bold text-gray-900 mb-2">
@@ -443,35 +629,51 @@ export function ResumeViewer({
                 </div>
               )}
 
-            {/* Technical Skills */}
-            {resumeData.technicalSkills && (
+            {/* Professional Skills */}
+            {skillCategories.length > 0 && (
               <div className="mb-6">
                 <h2 className="text-xl font-semibold text-gray-900 mb-3 flex items-center gap-2">
                   <Settings className="h-5 w-5 text-blue-600" />
-                  Technical Skills
+                  {skillsSectionTitle}
                 </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {Object.entries(resumeData.technicalSkills).map(
-                    ([category, skills]: [string, any]) => (
-                      <div key={category} className="space-y-2">
-                        <h3 className="font-medium text-gray-800 capitalize">
-                          {category.replace(/([A-Z])/g, ' $1').trim()}
+                {flatSkillsLayout ? (
+                  <div className="flex flex-wrap gap-1">
+                    {skillCategories[0].skills.map(
+                      (skill: string, skillIndex: number) => (
+                        <Badge
+                          key={skillIndex}
+                          variant="outline"
+                          className="text-xs">
+                          {skill}
+                        </Badge>
+                      )
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {skillCategories.map((category, index) => (
+                      <div
+                        key={`${category.name}-${index}`}
+                        className="space-y-2">
+                        <h3 className="font-medium text-gray-800">
+                          {category.name}
                         </h3>
                         <div className="flex flex-wrap gap-1">
-                          {Array.isArray(skills) &&
-                            skills.map((skill: string, index: number) => (
+                          {category.skills.map(
+                            (skill: string, skillIndex: number) => (
                               <Badge
-                                key={index}
+                                key={skillIndex}
                                 variant="outline"
                                 className="text-xs">
                                 {skill}
                               </Badge>
-                            ))}
+                            )
+                          )}
                         </div>
                       </div>
-                    )
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -594,6 +796,91 @@ export function ResumeViewer({
                   </div>
                 </div>
               )}
+
+            {/* Projects */}
+            {resumeData.projects && resumeData.projects.length > 0 && (
+              <div className="mb-6">
+                <h2 className="text-xl font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                  <FileCode className="h-5 w-5 text-blue-600" />
+                  Projects
+                </h2>
+                <div className="space-y-4">
+                  {resumeData.projects.map((project: any, index: number) => {
+                    const name =
+                      typeof project === 'string'
+                        ? project.split(/[:\-–]/)[0]?.trim() || 'Project'
+                        : project?.name ||
+                          project?.title ||
+                          project?.projectName ||
+                          'Project';
+                    const meta =
+                      typeof project === 'object' && project
+                        ? [
+                            project.role,
+                            Array.isArray(project.technologies)
+                              ? project.technologies.join(', ')
+                              : project.techStack || project.stack,
+                            project.date || project.year || project.period
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : '';
+                    const bullets = (() => {
+                      if (typeof project === 'string') {
+                        return project
+                          .split(/\n|•|;/)
+                          .map(s => s.replace(/^[-*]\s*/, '').trim())
+                          .filter(Boolean)
+                          .slice(1);
+                      }
+                      const lists = [
+                        project?.bullets,
+                        project?.achievements,
+                        project?.highlights,
+                        project?.keyPoints,
+                        project?.details
+                      ].filter(Array.isArray) as string[][];
+                      const fromLists = lists
+                        .flat()
+                        .map(s => String(s).trim())
+                        .filter(Boolean);
+                      if (fromLists.length) return fromLists;
+                      const text =
+                        project?.description ||
+                        project?.summary ||
+                        project?.overview ||
+                        '';
+                      if (!text) return [];
+                      const parts = String(text)
+                        .split(/\n|•|;|(?<=\.)\s+(?=[A-Z])/)
+                        .map(s => s.replace(/^[-*]\s*/, '').trim())
+                        .filter(s => s.length > 8);
+                      return parts.length > 1 ? parts : [String(text).trim()];
+                    })();
+
+                    return (
+                      <div
+                        key={index}
+                        className="border-l-4 border-teal-200 pl-4">
+                        <h3 className="font-semibold text-gray-900">{name}</h3>
+                        {meta && (
+                          <p className="text-sm text-teal-700 font-medium">
+                            {meta}
+                          </p>
+                        )}
+                        {bullets.length > 0 && (
+                          <ul className="mt-2 list-disc list-inside space-y-1 text-sm text-gray-700">
+                            {bullets.map((b, i) => (
+                              <li key={i}>{b}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </TabsContent>
 
@@ -622,17 +909,31 @@ PROFESSIONAL SUMMARY
 ${resumeData.professionalSummary || ''}
 
 CORE COMPETENCIES
-${resumeData.coreCompetencies?.join(' • ') || ''}
+${
+  resumeData.coreCompetencies?.length
+    ? resumeData.coreCompetencies
+        .map((s: string, i: number) =>
+          i % 2 === 0
+            ? `• ${s}${
+                resumeData.coreCompetencies[i + 1]
+                  ? `          • ${resumeData.coreCompetencies[i + 1]}`
+                  : ''
+              }`
+            : null
+        )
+        .filter(Boolean)
+        .join('\n')
+    : ''
+}
 
-TECHNICAL SKILLS
-${Object.entries(resumeData.technicalSkills || {})
-  .map(
-    ([category, skills]: [string, any]) =>
-      `${category.toUpperCase()}: ${
-        Array.isArray(skills) ? skills.join(', ') : ''
-      }`
-  )
-  .join('\n')}
+${skillsSectionTitle.toUpperCase()}
+${
+  flatSkillsLayout
+    ? skillCategories[0]?.skills.join(', ') || ''
+    : skillCategories
+        .map(cat => `${cat.name}: ${cat.skills.join(', ')}`)
+        .join('\n')
+}
 
 WORK EXPERIENCE
 ${
@@ -741,127 +1042,339 @@ ${
         </TabsContent>
 
         {/* ATS Analysis Tab */}
-        <TabsContent value="optimization" className="space-y-6">
-          {resumeData.atsOptimization && (
-            <>
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <TrendingUp className="h-5 w-5" />
-                    ATS Optimization Analysis
-                  </CardTitle>
-                  <CardDescription>
-                    Detailed analysis of your resume's ATS compatibility
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                  {/* PDS Score */}
-                  <div className="text-center">
-                    <div
-                      className={`inline-flex items-center gap-2 px-6 py-3 rounded-full text-2xl font-bold ${getATSColor(
-                        resumeData.atsOptimization.atsScore
-                      )}`}>
-                      <CheckCircle className="h-8 w-8" />
-                      {resumeData.atsOptimization.atsScore}/100
-                    </div>
-                    <p className="text-gray-600 mt-2">
-                      Overall PDS Compatibility Score
+        <TabsContent value="optimization" className="mt-0 space-y-5">
+          {(() => {
+            const opt = resumeData.atsOptimization || {};
+            const score = Number(opt.atsScore ?? metadata?.atsScore ?? 0) || 0;
+            const keywords: string[] = Array.isArray(opt.industryKeywords)
+              ? opt.industryKeywords.filter(Boolean)
+              : [];
+            const density = opt.keywordDensity;
+            const densityLabel =
+              typeof density === 'string'
+                ? density
+                : density?.primary?.length || density?.secondary?.length
+                  ? 'Structured'
+                  : keywords.length > 8
+                    ? 'Strong'
+                    : keywords.length > 3
+                      ? 'Moderate'
+                      : 'Low';
+            const primaryKw: string[] = Array.isArray(density?.primary)
+              ? density.primary
+              : [];
+            const secondaryKw: string[] = Array.isArray(density?.secondary)
+              ? density.secondary
+              : [];
+            const work = resumeData.workExperience || [];
+            const edu = resumeData.education || [];
+            const certs = resumeData.certifications || [];
+            const projects = resumeData.projects || [];
+            const tech = countAllSkills(resumeData);
+            const checklist = [
+              {
+                label: 'Contact email',
+                ok: !!resumeData.personalInfo?.email
+              },
+              {
+                label: 'Phone number',
+                ok: !!resumeData.personalInfo?.phone
+              },
+              {
+                label: 'Professional title',
+                ok: !!resumeData.personalInfo?.professionalTitle
+              },
+              {
+                label: 'Summary (≥ 80 chars)',
+                ok: (resumeData.professionalSummary || '').length >= 80
+              },
+              {
+                label: 'Work experience (≥ 1)',
+                ok: work.length >= 1
+              },
+              {
+                label: 'Achievement bullets',
+                ok: work.some((w: any) => (w.achievements || []).length > 0)
+              },
+              {
+                label: 'Education',
+                ok: edu.length >= 1
+              },
+              {
+                label: 'Professional skills (≥ 5)',
+                ok: tech >= 5
+              },
+              {
+                label: 'Industry keywords (≥ 5)',
+                ok: keywords.length >= 5
+              },
+              {
+                label: 'ATS score ≥ 80',
+                ok: score >= 80
+              }
+            ];
+            const passed = checklist.filter(c => c.ok).length;
+            const high = improvementPlan.filter(i => i.priority === 'high');
+            const medium = improvementPlan.filter(i => i.priority === 'medium');
+            const low = improvementPlan.filter(i => i.priority === 'low');
+
+            return (
+              <div className="space-y-5">
+                <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+                  <div className="rounded-2xl border bg-white p-6 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Overall ATS compatibility
                     </p>
+                    <div className="mt-2 flex items-end gap-3">
+                      <span className="text-5xl font-bold tabular-nums tracking-tight text-foreground">
+                        {score}
+                      </span>
+                      <span className="mb-1.5 text-muted-foreground">/ 100</span>
+                      <Badge
+                        className={`mb-1.5 ml-auto ${getATSColor(score)}`}>
+                        {score >= 80
+                          ? 'Strong'
+                          : score >= 60
+                            ? 'Good'
+                            : 'Needs work'}
+                      </Badge>
+                    </div>
+                    <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className={`h-full rounded-full ${
+                          score >= 80
+                            ? 'bg-emerald-500'
+                            : score >= 60
+                              ? 'bg-amber-500'
+                              : 'bg-red-500'
+                        }`}
+                        style={{ width: `${Math.min(100, score)}%` }}
+                      />
+                    </div>
+                    <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                      This score estimates how cleanly parsers can extract your
+                      contact info, jobs, education, and skills — and how well
+                      keyword phrases match common job postings. It is guidance
+                      for improving structure, not a hiring decision.
+                    </p>
+                    {legacySkillFormat && (
+                      <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                        Re-run ATS analysis for best field-specific skill grouping.
+                      </p>
+                    )}
+                    <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      {[
+                        { label: 'Roles', value: work.length },
+                        { label: 'Education', value: edu.length },
+                        { label: 'Skills', value: tech },
+                        { label: 'Keywords', value: keywords.length }
+                      ].map(m => (
+                        <div
+                          key={m.label}
+                          className="rounded-xl border bg-slate-50 px-3 py-2.5 text-center">
+                          <p className="text-lg font-semibold tabular-nums">
+                            {m.value}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {m.label}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
                   </div>
 
-                  {/* Industry Keywords */}
-                  {resumeData.atsOptimization.industryKeywords && (
-                    <div>
-                      <h3 className="font-semibold text-gray-900 mb-3">
-                        Industry Keywords
-                      </h3>
-                      <div className="flex flex-wrap gap-2">
-                        {resumeData.atsOptimization.industryKeywords.map(
-                          (keyword: string, index: number) => (
-                            <Badge
-                              key={index}
-                              variant="secondary"
-                              className="px-3 py-1">
-                              {keyword}
-                            </Badge>
-                          )
-                        )}
-                      </div>
+                  <div className="rounded-2xl border bg-white p-6 shadow-sm">
+                    <p className="text-sm font-semibold text-foreground">
+                      Readiness checklist
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {passed} of {checklist.length} ATS basics covered
+                    </p>
+                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-teal-600"
+                        style={{
+                          width: `${(passed / checklist.length) * 100}%`
+                        }}
+                      />
                     </div>
-                  )}
+                    <ul className="mt-4 space-y-2">
+                      {checklist.map(item => (
+                        <li
+                          key={item.label}
+                          className="flex items-center gap-2 text-sm">
+                          <CheckCircle
+                            className={`h-4 w-4 shrink-0 ${
+                              item.ok ? 'text-emerald-600' : 'text-slate-300'
+                            }`}
+                          />
+                          <span
+                            className={
+                              item.ok
+                                ? 'text-foreground'
+                                : 'text-muted-foreground'
+                            }>
+                            {item.label}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
 
-                  {/* Keyword Density */}
-                  {resumeData.atsOptimization.keywordDensity && (
-                    <div>
-                      <h3 className="font-semibold text-gray-900 mb-3">
-                        Keyword Density
-                      </h3>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                          <h4 className="font-medium text-gray-800 mb-2">
-                            Primary Keywords
-                          </h4>
-                          <div className="flex flex-wrap gap-1">
-                            {resumeData.atsOptimization.keywordDensity.primary?.map(
-                              (keyword: string, index: number) => (
-                                <Badge
-                                  key={index}
-                                  variant="default"
-                                  className="text-xs">
-                                  {keyword}
-                                </Badge>
-                              )
-                            )}
-                          </div>
-                        </div>
-                        <div>
-                          <h4 className="font-medium text-gray-800 mb-2">
-                            Secondary Keywords
-                          </h4>
-                          <div className="flex flex-wrap gap-1">
-                            {resumeData.atsOptimization.keywordDensity.secondary?.map(
-                              (keyword: string, index: number) => (
-                                <Badge
-                                  key={index}
-                                  variant="outline"
-                                  className="text-xs">
-                                  {keyword}
-                                </Badge>
-                              )
-                            )}
-                          </div>
-                        </div>
-                      </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div className="rounded-2xl border bg-white p-4 shadow-sm">
+                    <p className="text-[11px] font-semibold uppercase text-muted-foreground">
+                      Keyword density
+                    </p>
+                    <p className="mt-1 text-lg font-semibold">{densityLabel}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Balance of role terms vs filler language
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border bg-white p-4 shadow-sm">
+                    <p className="text-[11px] font-semibold uppercase text-muted-foreground">
+                      Certifications / projects
+                    </p>
+                    <p className="mt-1 text-lg font-semibold">
+                      {certs.length} / {projects.length}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Extra proof points that parsers can index
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border bg-white p-4 shadow-sm">
+                    <p className="text-[11px] font-semibold uppercase text-muted-foreground">
+                      Source
+                    </p>
+                    <p className="mt-1 text-lg font-semibold">
+                      {metadata?.sourceType === 'uploaded_resume'
+                        ? 'Uploaded resume'
+                        : 'PDS / AI resume'}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {metadata?.generatedAt
+                        ? new Date(metadata.generatedAt).toLocaleString()
+                        : 'Generated recently'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Keywords */}
+                <div className="rounded-2xl border bg-white p-5 shadow-sm">
+                  <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+                    <Target className="h-4 w-4 text-teal-700" />
+                    Industry & role keywords
+                  </h3>
+                  {keywords.length ? (
+                    <div className="flex flex-wrap gap-2">
+                      {keywords.map((keyword: string, index: number) => (
+                        <Badge
+                          key={index}
+                          variant="secondary"
+                          className="rounded-full px-3 py-1 font-normal">
+                          {keyword}
+                        </Badge>
+                      ))}
                     </div>
+                  ) : (
+                    <p className="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
+                      No industry keywords detected yet. Add exact tool and role
+                      names to your source document, then reprocess.
+                    </p>
                   )}
-
-                  {/* Suggestions */}
-                  {resumeData.atsOptimization.suggestions &&
-                    resumeData.atsOptimization.suggestions.length > 0 && (
+                  {(primaryKw.length > 0 || secondaryKw.length > 0) && (
+                    <div className="mt-4 grid gap-4 md:grid-cols-2">
                       <div>
-                        <h3 className="font-semibold text-gray-900 mb-3">
-                          Optimization Suggestions
-                        </h3>
-                        <div className="space-y-2">
-                          {resumeData.atsOptimization.suggestions.map(
-                            (suggestion: string, index: number) => (
-                              <div
-                                key={index}
-                                className="flex items-start gap-2 p-3 bg-blue-50 rounded-lg">
-                                <CheckCircle className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                                <p className="text-sm text-gray-700">
-                                  {suggestion}
-                                </p>
-                              </div>
-                            )
-                          )}
+                        <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+                          Primary
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {primaryKw.map((k, i) => (
+                            <Badge key={i} className="text-xs">
+                              {k}
+                            </Badge>
+                          ))}
                         </div>
                       </div>
-                    )}
-                </CardContent>
-              </Card>
-            </>
-          )}
+                      <div>
+                        <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+                          Secondary
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {secondaryKw.map((k, i) => (
+                            <Badge key={i} variant="outline" className="text-xs">
+                              {k}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Improvement suggestions */}
+                <div className="rounded-2xl border bg-white p-5 shadow-sm">
+                  <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold">
+                    <TrendingUp className="h-4 w-4 text-amber-600" />
+                    Suggestions to improve this ATS score
+                  </h3>
+                  <p className="mb-4 text-xs text-muted-foreground">
+                    Prioritized actions based on your structured resume and AI
+                    analysis. Apply changes in your source file, upload again,
+                    then reprocess.
+                  </p>
+                  {improvementPlan.length === 0 ? (
+                    <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+                      Your ATS structure looks solid. Keep bullets measurable and
+                      refresh keywords when you target a new role family.
+                    </p>
+                  ) : (
+                    <div className="space-y-4">
+                      {[
+                        { key: 'high', label: 'High priority', items: high, tone: 'border-red-200 bg-red-50/70 text-red-950' },
+                        { key: 'medium', label: 'Medium priority', items: medium, tone: 'border-amber-200 bg-amber-50/70 text-amber-950' },
+                        { key: 'low', label: 'Nice to have', items: low, tone: 'border-slate-200 bg-slate-50 text-slate-800' }
+                      ]
+                        .filter(g => g.items.length)
+                        .map(group => (
+                          <div key={group.key}>
+                            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                              {group.label}
+                            </p>
+                            <ul className="space-y-2">
+                              {group.items.map((item, idx) => (
+                                <li
+                                  key={`${group.key}-${idx}`}
+                                  className={`rounded-xl border px-4 py-3 ${group.tone}`}>
+                                  <p className="text-sm font-semibold">
+                                    {item.title}
+                                  </p>
+                                  <p className="mt-1 text-sm leading-relaxed opacity-90">
+                                    {item.detail}
+                                  </p>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                {resumeData.professionalSummary && (
+                  <div className="rounded-2xl border bg-white p-5 shadow-sm">
+                    <h3 className="mb-2 text-sm font-semibold">
+                      Summary as ATS will read it
+                    </h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      {resumeData.professionalSummary}
+                    </p>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </TabsContent>
       </Tabs>
     </div>

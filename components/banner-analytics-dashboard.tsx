@@ -26,6 +26,7 @@ import {
   Monitor,
   RefreshCw,
   Download,
+  Loader2,
   Filter,
   ArrowUp,
   ArrowDown,
@@ -79,6 +80,7 @@ export function BannerAnalyticsDashboard() {
     null
   );
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [dateRange, setDateRange] = useState('7d');
   const [selectedMetric, setSelectedMetric] = useState('ctr');
 
@@ -141,7 +143,7 @@ export function BannerAnalyticsDashboard() {
       case 'clicks':
         return 'text-blue-600';
       case 'impressions':
-        return 'text-purple-600';
+        return 'text-primary';
       default:
         return 'text-gray-600';
     }
@@ -165,28 +167,34 @@ export function BannerAnalyticsDashboard() {
     return num.toString();
   };
 
-  const exportAnalytics = () => {
-    if (!analyticsData) return;
+  const exportAnalytics = async () => {
+    if (!analyticsData || exporting) return;
 
-    const csvContent = [
-      ['Metric', 'Value'],
-      ['Total Banners', analyticsData.overview.totalBanners],
-      ['Active Banners', analyticsData.overview.activeBanners],
-      ['Total Clicks', analyticsData.overview.totalClicks],
-      ['Total Impressions', analyticsData.overview.totalImpressions],
-      ['Average CTR', `${analyticsData.overview.averageCTR}%`],
-      ['Top Performing Banner', analyticsData.overview.topPerformingBanner]
-    ]
-      .map(row => row.join(','))
-      .join('\n');
+    try {
+      setExporting(true);
+      const csvContent = [
+        ['Metric', 'Value'],
+        ['Total Banners', analyticsData.overview.totalBanners],
+        ['Active Banners', analyticsData.overview.activeBanners],
+        ['Total Clicks', analyticsData.overview.totalClicks],
+        ['Total Impressions', analyticsData.overview.totalImpressions],
+        ['Average CTR', `${analyticsData.overview.averageCTR}%`],
+        ['Top Performing Banner', analyticsData.overview.topPerformingBanner]
+      ]
+        .map(row => row.join(','))
+        .join('\n');
 
-    const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `banner-analytics-${dateRange}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+      const blob = new Blob([csvContent], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `banner-analytics-${dateRange}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      setExporting(false);
+    }
   };
 
   if (loading) {
@@ -238,9 +246,14 @@ export function BannerAnalyticsDashboard() {
           <Button
             size="sm"
             onClick={exportAnalytics}
+            disabled={exporting || !analyticsData}
             className="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800">
-            <Download className="h-4 w-4 mr-2" />
-            Export
+            {exporting ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4 mr-2" />
+            )}
+            {exporting ? 'Exporting…' : 'Export'}
           </Button>
         </div>
       </div>
@@ -287,13 +300,13 @@ export function BannerAnalyticsDashboard() {
             <CardTitle className="text-sm font-medium text-gray-700">
               Total Impressions
             </CardTitle>
-            <Eye className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
+            <Eye className="h-5 w-5 text-primary group-hover:scale-110 transition-transform" />
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold text-gray-900">
               {formatNumber(analyticsData.overview.totalImpressions)}
             </div>
-            <div className="flex items-center gap-1 text-xs text-purple-600">
+            <div className="flex items-center gap-1 text-xs text-primary">
               <TrendingUp className="h-3 w-3" />
               +8.2% from last period
             </div>

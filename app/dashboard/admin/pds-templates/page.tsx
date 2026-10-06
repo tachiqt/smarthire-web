@@ -40,6 +40,12 @@ import {
   Award
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Loader2 } from 'lucide-react';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 interface PdsTemplate {
   _id: string;
@@ -286,7 +292,7 @@ export default function PdsTemplatesPage() {
       case 'private':
         return 'bg-green-100 text-green-700';
       case 'academic':
-        return 'bg-purple-100 text-purple-700';
+        return 'bg-secondary text-primary';
       default:
         return 'bg-gray-100 text-gray-700';
     }
@@ -311,137 +317,47 @@ export default function PdsTemplatesPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        {/* Background Blobs */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
-          <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '4s' }}></div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
-        <div className="flex items-center justify-center h-full relative z-10">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">
-              Loading PDS templates...
-            </p>
-          </div>
-        </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-16 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Download className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                PDS Templates
-              </h1>
-              <p className="text-sm text-gray-600">
-                Manage and download Personal Data Sheet templates
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchTemplates}
-              className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Templates"
+        description="Manage and download Personal Data Sheet templates"
+      />
+
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+        <DashboardStatCard label="Total Templates" value={templates.length} icon={FileText} hint="Available templates" />
+        <DashboardStatCard label="Total Downloads" value={templates.reduce((sum, t) => sum + t.downloads, 0)} icon={Download} hint="All time downloads" />
+        <DashboardStatCard label="Active Templates" value={templates.filter(t => t.isActive).length} icon={CheckCircle} hint="Currently available" />
+        <DashboardStatCard label="Categories" value={categories.length} icon={Target} hint="Template categories" />
+      </div>
+
+      <div className="dashboard-surface p-4 md:p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold">PDS Templates</h2>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={fetchTemplates}>
               <RefreshCw className="h-4 w-4 mr-2" />
               Refresh
             </Button>
-            <Button
-              size="sm"
-              onClick={() => setActiveTab('upload')}
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+            <Button size="sm" onClick={() => setActiveTab('upload')}>
               <Plus className="h-4 w-4 mr-2" />
               Upload Template
             </Button>
           </div>
         </div>
-      </header>
-
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container px-6 py-8 space-y-8">
-          {/* Stats Cards */}
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Total Templates
-                </CardTitle>
-                <FileText className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {templates.length}
-                </div>
-                <p className="text-xs text-blue-600">Available templates</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Total Downloads
-                </CardTitle>
-                <Download className="h-5 w-5 text-green-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {templates.reduce((sum, t) => sum + t.downloads, 0)}
-                </div>
-                <p className="text-xs text-green-600">All time downloads</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Active Templates
-                </CardTitle>
-                <CheckCircle className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {templates.filter(t => t.isActive).length}
-                </div>
-                <p className="text-xs text-purple-600">Currently available</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Categories
-                </CardTitle>
-                <Target className="h-5 w-5 text-orange-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {categories.length}
-                </div>
-                <p className="text-xs text-orange-600">Template categories</p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Template Tabs */}
-          <Tabs
-            value={activeTab}
-            onValueChange={setActiveTab}
-            className="space-y-6">
+        {/* Template Tabs */}
+        <Tabs
+          value={activeTab}
+          onValueChange={setActiveTab}
+          className="space-y-6">
             <TabsList className="grid w-full grid-cols-3 bg-white/60 backdrop-blur-sm border border-white/50">
               <TabsTrigger
                 value="templates"
@@ -516,7 +432,7 @@ export default function PdsTemplatesPage() {
                       <CardContent className="p-6">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-4">
-                            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
+                            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] shadow-lg">
                               <FileText className="h-6 w-6 text-white" />
                             </div>
                             <div className="flex-1 min-w-0">
@@ -569,7 +485,7 @@ export default function PdsTemplatesPage() {
                             <Button
                               size="sm"
                               onClick={() => downloadTemplate(template._id)}
-                              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                              className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                               <Download className="h-4 w-4 mr-2" />
                               Download
                             </Button>
@@ -714,7 +630,7 @@ export default function PdsTemplatesPage() {
                   <div className="flex gap-4">
                     <Button
                       onClick={uploadTemplate}
-                      className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                      className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                       <Upload className="h-4 w-4 mr-2" />
                       Upload Template
                     </Button>
@@ -822,9 +738,8 @@ export default function PdsTemplatesPage() {
               </Card>
             </TabsContent>
           </Tabs>
-        </div>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }
 

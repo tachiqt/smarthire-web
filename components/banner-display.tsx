@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { X, ExternalLink } from 'lucide-react';
 import { bannerDisplayAPI } from '@/lib/api/bannerDisplayAPI';
+import { getUploadUrl } from '@/lib/media-url';
 
 interface Banner {
   _id: string;
@@ -113,11 +114,11 @@ export function BannerDisplay({
   return (
     <div className={`relative ${className}`}>
       {/* Banner Container */}
-      <div className="relative overflow-hidden rounded-xl bg-gradient-to-r from-blue-600/90 to-purple-600/90 backdrop-blur-sm border border-white/20 shadow-2xl">
+      <div className="relative overflow-hidden rounded-xl bg-gradient-to-r from-primary/90 to-primary backdrop-blur-sm border border-white/20 shadow-2xl">
         {/* Background Image */}
         <div
           className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-          style={{ backgroundImage: `url(${currentBanner.imageUrl})` }}>
+          style={{ backgroundImage: `url(${getUploadUrl(currentBanner.imageUrl)})` }}>
           <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/40 to-transparent"></div>
         </div>
 

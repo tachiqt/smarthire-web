@@ -31,8 +31,8 @@ const iconMap: Record<string, any> = {
 };
 
 const categoryColors = [
-  'from-blue-500 to-blue-600',
-  'from-purple-500 to-purple-600',
+  'from-primary to-[hsl(192_72%_22%)]',
+  'from-primary to-[hsl(192_72%_22%)]',
   'from-green-500 to-green-600',
   'from-orange-500 to-orange-600',
   'from-red-500 to-red-600',
@@ -64,7 +64,7 @@ export function JobCategories({ categories }: JobCategoriesProps) {
       <div className="container relative px-4 md:px-6">
         <div className="flex flex-col items-center justify-center space-y-6 text-center mb-16">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
+            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
               <Sparkles className="h-4 w-4" />
               Browse by Category
             </div>
@@ -137,7 +137,7 @@ export function JobCategories({ categories }: JobCategoriesProps) {
         <div className="mt-16 flex justify-center">
           <Link
             href="/jobs/categories"
-            className="group inline-flex items-center gap-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1">
+            className="group inline-flex items-center gap-3 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1">
             <Briefcase className="h-5 w-5" />
             View All Categories
             <ArrowRight className="h-5 w-5 group-hover:translate-x-1 transition-transform duration-300" />

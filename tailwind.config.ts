@@ -6,6 +6,7 @@ const config = {
     './pages/**/*.{ts,tsx}',
     './components/**/*.{ts,tsx}',
     './app/**/*.{ts,tsx}',
+    './lib/**/*.{ts,tsx}',
     './src/**/*.{ts,tsx}',
     '*.{js,ts,jsx,tsx,mdx}'
   ],
@@ -13,9 +14,19 @@ const config = {
   theme: {
     container: {
       center: true,
-      padding: '2rem',
+      padding: {
+        DEFAULT: '0.75rem',
+        sm: '1rem',
+        md: '1.25rem',
+        lg: '1.5rem'
+      },
+      // Use nearly full viewport width (no tight centered max-width)
       screens: {
-        '2xl': '1400px'
+        sm: '100%',
+        md: '100%',
+        lg: '100%',
+        xl: '100%',
+        '2xl': '100%'
       }
     },
     extend: {
@@ -28,17 +39,9 @@ const config = {
         '2xl': '1536px' // Very large screens
       },
       fontFamily: {
-        sans: ['Inter', 'ui-sans-serif', 'system-ui'],
-        heading: ['Poppins', 'sans-serif']
-      },
-      container: {
-        center: true,
-        padding: {
-          DEFAULT: '1rem',
-          sm: '1.5rem',
-          lg: '2rem',
-          xl: '4rem'
-        }
+        sans: ['var(--font-sans)', 'Source Sans 3', 'ui-sans-serif', 'system-ui'],
+        display: ['var(--font-display)', 'Fraunces', 'ui-serif', 'Georgia'],
+        heading: ['var(--font-display)', 'Fraunces', 'ui-serif', 'Georgia']
       },
       colors: {
         border: 'hsl(var(--border))',
@@ -74,13 +77,15 @@ const config = {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))'
         },
-        // Custom brand colors
         brand: {
-          blue: '#1a237e',
-          lightBlue: '#2979ff',
+          teal: '#0d7377',
+          navy: '#0a4d56',
+          amber: '#f5a524',
+          blue: '#0d7377',
+          lightBlue: '#14919b',
           red: '#d32f2f',
-          yellow: '#ffc107',
-          green: '#388e3c'
+          yellow: '#f5a524',
+          green: '#0d7377'
         }
       },
       borderRadius: {
@@ -104,7 +109,35 @@ const config = {
       }
     }
   },
-  plugins: [require('tailwindcss-animate')]
+  plugins: [require('tailwindcss-animate')],
+  safelist: [
+    'bg-blue-600',
+    'bg-blue-50',
+    'text-blue-700',
+    'border-blue-100',
+    'bg-violet-600',
+    'bg-violet-50',
+    'text-violet-700',
+    'border-violet-100',
+    'bg-orange-500',
+    'bg-orange-50',
+    'text-orange-700',
+    'border-orange-100',
+    'bg-indigo-600',
+    'bg-indigo-50',
+    'text-indigo-700',
+    'border-indigo-100',
+    'bg-emerald-600',
+    'bg-emerald-50',
+    'text-emerald-700',
+    'border-emerald-100',
+    'bg-teal-600',
+    'bg-teal-50',
+    'text-teal-700',
+    'border-teal-100',
+    'bg-primary/5',
+    'border-primary/20'
+  ]
 } satisfies Config;
 
 export default config;

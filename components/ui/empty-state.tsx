@@ -161,7 +161,7 @@ export function EmptyDocuments() {
       description="Upload your PDS and resume to make your profile complete and improve your job applications."
       action={{
         label: 'Upload Documents',
-        href: '/dashboard/applicant/documents'
+        href: '/dashboard/applicant/profile?manageDocs=1'
       }}
     />
   );

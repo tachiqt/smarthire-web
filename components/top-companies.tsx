@@ -28,7 +28,7 @@ export function TopCompanies({ companies }: TopCompaniesProps) {
       <div className="absolute inset-0 overflow-hidden">
         <div className="absolute top-20 right-20 w-88 h-88 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
         <div
-          className="absolute top-40 left-20 w-64 h-64 bg-purple-300/15 rounded-full blur-3xl animate-float"
+          className="absolute top-40 left-20 w-64 h-64 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '2.5s' }}></div>
         <div
           className="absolute bottom-20 right-1/4 w-72 h-72 bg-green-300/20 rounded-full blur-3xl animate-float"
@@ -48,7 +48,7 @@ export function TopCompanies({ companies }: TopCompaniesProps) {
         {/* Header */}
         <div className="flex flex-col items-center justify-center space-y-6 text-center mb-16">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
+            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
               <Sparkles className="h-4 w-4" />
               Top Employers
             </div>
@@ -68,7 +68,7 @@ export function TopCompanies({ companies }: TopCompaniesProps) {
         {/* Bottom CTA */}
         <div className="mt-16 text-center">
           <Link href="/companies">
-            <div className="inline-flex items-center gap-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 cursor-pointer">
+            <div className="inline-flex items-center gap-3 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 cursor-pointer">
               <Building className="h-5 w-5" />
               View All Companies
               <ArrowRight className="h-5 w-5 group-hover:translate-x-1 transition-transform duration-300" />
@@ -79,7 +79,7 @@ export function TopCompanies({ companies }: TopCompaniesProps) {
         {/* Stats Section */}
         <div className="mt-20 grid grid-cols-1 md:grid-cols-3 gap-8">
           <div className="text-center p-6 bg-white rounded-2xl shadow-lg border border-gray-200">
-            <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            <div className="w-12 h-12 bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] rounded-2xl flex items-center justify-center mx-auto mb-4">
               <Building className="h-6 w-6 text-white" />
             </div>
             <div className="text-2xl font-bold text-gray-900 mb-2">
@@ -99,7 +99,7 @@ export function TopCompanies({ companies }: TopCompaniesProps) {
           </div>
 
           <div className="text-center p-6 bg-white rounded-2xl shadow-lg border border-gray-200">
-            <div className="w-12 h-12 bg-gradient-to-br from-purple-500 to-purple-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            <div className="w-12 h-12 bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] rounded-2xl flex items-center justify-center mx-auto mb-4">
               <MapPin className="h-6 w-6 text-white" />
             </div>
             <div className="text-2xl font-bold text-gray-900 mb-2">100%</div>

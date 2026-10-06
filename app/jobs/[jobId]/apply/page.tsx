@@ -4,7 +4,7 @@
 export const dynamic = 'force-dynamic';
 
 import { useEffect, useState, useRef } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 
 import {
   jobAPI,
@@ -14,6 +14,11 @@ import {
   applicationAPI
 } from '@/lib/api-service';
 import { MainHeader } from '@/components/main-header';
+import {
+  getSafeReturnTo,
+  returnToLabel,
+  withReturnTo
+} from '@/lib/auth-routing';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -46,11 +51,22 @@ import {
   AlertCircle,
   Info,
   FileSpreadsheet,
-  PhilippinePeso
+  PhilippinePeso,
+  Award,
+  Phone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import { ResumeModal } from '@/components/resume-modal';
+import { CompanyLogo } from '@/components/company-logo';
+import {
+  findPdsDocument,
+  findResumeDocument,
+  getDocumentId,
+  hasPdsDocument,
+  hasResumeDocument,
+  isGovernmentJob as checkGovernmentJob
+} from '@/lib/document-utils';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 // A. The application's pdsId (linked Document, preferred if present)
@@ -86,7 +102,7 @@ function StatusBadge({ status }: { status: string }) {
       },
       interview: {
         label: 'Interview',
-        color: 'bg-purple-100 text-purple-700',
+        color: 'bg-secondary text-primary',
         icon: <Calendar className="h-4 w-4" />
       },
       offered: {
@@ -184,60 +200,52 @@ function Stepper({ status }: { status: string }) {
 
 function ApplicationStatusCard({
   application,
-  user
+  user,
+  backHref = '/dashboard/applicant/jobs',
+  backLabel = 'Back to Jobs'
 }: {
   application: any;
   user: any;
+  backHref?: string;
+  backLabel?: string;
 }) {
   return (
-    <div className="relative min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-      {/* Background Blobs */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-        <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full animate-float"
-          style={{ animationDelay: '2s' }}></div>
-        <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '4s' }}></div>
-      </div>
-
-      <div className="container relative z-10 py-8 md:py-12">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="max-w-4xl mx-auto">
+    <div className="relative w-full">
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+        className="mx-auto w-full">
           {/* Header */}
-          <div className="text-center mb-8">
-            <div className="flex items-center justify-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center">
+          <div className="mb-8 text-center">
+            <div className="mb-4 flex items-center justify-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-100">
                 <CheckCircle className="h-6 w-6 text-blue-600" />
               </div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
+              <h1 className="bg-gradient-to-r from-primary to-primary bg-clip-text text-3xl font-bold text-transparent">
                 Application Submitted
               </h1>
             </div>
-            <p className="text-gray-600 text-lg">
+            <p className="text-lg text-gray-600">
               Your application has been successfully submitted and is being
               reviewed.
             </p>
           </div>
 
           {/* Status Card */}
-          <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg rounded-3xl overflow-hidden">
-            <CardHeader className="bg-gradient-to-r from-blue-600 to-purple-600 text-white p-6">
+          <Card className="overflow-hidden rounded-3xl border border-white/50 bg-white/80 shadow-lg backdrop-blur-xl">
+            <CardHeader className="bg-gradient-to-r from-primary to-primary p-6 text-white">
               <div className="flex items-center gap-3">
                 <Briefcase className="h-6 w-6" />
                 <div>
                   <CardTitle className="text-xl">Application Status</CardTitle>
-                  <p className="text-blue-100 text-sm">
+                  <p className="text-sm text-blue-100">
                     Track your application progress below
                   </p>
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="p-6 space-y-6">
+            <CardContent className="space-y-6 p-6">
               {/* Status Badge and Date */}
               <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <StatusBadge status={application.status} />
@@ -289,10 +297,9 @@ function ApplicationStatusCard({
                         asChild
                         className="bg-white/60 backdrop-blur-sm border-white/50">
                         <a
-                          href={`/${application.resumeId.fileUrl.replace(
-                            /\\/g,
-                            '/'
-                          )}`}
+                          href={getFileDownloadUrl(
+                            application.resumeId.fileUrl
+                          )}
                           target="_blank"
                           rel="noopener noreferrer">
                           <Eye className="h-3 w-3 mr-1" />
@@ -355,10 +362,10 @@ function ApplicationStatusCard({
               <div className="flex flex-col sm:flex-row gap-3 pt-4">
                 <Button
                   asChild
-                  className="flex-1 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
-                  <Link href="/jobs">
+                  className="flex-1 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary">
+                  <Link href={backHref}>
                     <ArrowLeft className="h-4 w-4 mr-2" />
-                    Back to Jobs
+                    {backLabel}
                   </Link>
                 </Button>
                 <Button
@@ -374,7 +381,6 @@ function ApplicationStatusCard({
             </CardContent>
           </Card>
         </motion.div>
-      </div>
     </div>
   );
 }
@@ -382,6 +388,14 @@ function ApplicationStatusCard({
 export default function JobApplyPage() {
   const { jobId } = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnTo = getSafeReturnTo(searchParams.get('from'));
+  const listBackHref = returnTo || '/dashboard/applicant/jobs';
+  const listBackLabel = returnTo ? returnToLabel(returnTo) : 'Back to Jobs';
+  const jobDetailHref = withReturnTo(
+    `/jobs/${typeof jobId === 'string' ? jobId : ''}`,
+    returnTo
+  );
   const [job, setJob] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<any>(null);
@@ -458,11 +472,11 @@ export default function JobApplyPage() {
     setError(null);
 
     try {
-      const isGovernmentJob = job.companyId?.isGovernment || false;
+      const isGovernmentJob = checkGovernmentJob(job);
 
-      // Find uploaded documents
-      const pdsDoc = documents.find(doc => doc.type === 'pds');
-      const resumeDoc = documents.find(doc => doc.type === 'resume');
+      // Find uploaded documents (resume includes legacy "cv" type)
+      const pdsDoc = findPdsDocument(documents);
+      const resumeDoc = findResumeDocument(documents);
 
       // Validate required documents based on job type
       if (isGovernmentJob && !pdsDoc) {
@@ -480,7 +494,7 @@ export default function JobApplyPage() {
           {
             action: {
               label: 'Upload Resume',
-              onClick: () => router.push('/dashboard/applicant/documents')
+              onClick: () => router.push('/dashboard/applicant/profile?manageDocs=1')
             },
             duration: 6000
           }
@@ -497,19 +511,39 @@ export default function JobApplyPage() {
 
       if (isGovernmentJob) {
         // For government jobs, use PDS (required) and resume if available
-        payload.pdsId = pdsDoc._id;
+        const pdsId = getDocumentId(pdsDoc);
+        if (!pdsId) {
+          toast.error('PDS document is missing an ID. Please re-upload your PDS.');
+          setError('PDS document is missing an ID. Please re-upload your PDS.');
+          setSubmitting(false);
+          return;
+        }
+        payload.pdsId = pdsId;
 
         // Include resume if available, but it's not required for government jobs
-        if (resumeDoc) {
-          payload.resumeId = resumeDoc._id;
+        const resumeId = getDocumentId(resumeDoc);
+        if (resumeId) {
+          payload.resumeId = resumeId;
         }
       } else {
         // For non-government jobs, use resume (required) and PDS if available
-        payload.resumeId = resumeDoc._id;
+        const resumeId = getDocumentId(resumeDoc);
+        if (!resumeId) {
+          toast.error(
+            'Resume document is missing an ID. Please re-upload your resume.'
+          );
+          setError(
+            'Resume document is missing an ID. Please re-upload your resume.'
+          );
+          setSubmitting(false);
+          return;
+        }
+        payload.resumeId = resumeId;
 
         // Include PDS if available, but it's not required for non-government jobs
-        if (pdsDoc) {
-          payload.pdsId = pdsDoc._id;
+        const pdsId = getDocumentId(pdsDoc);
+        if (pdsId) {
+          payload.pdsId = pdsId;
         }
       }
 
@@ -532,7 +566,7 @@ export default function JobApplyPage() {
   if (loading) {
     return (
       <div className="flex min-h-screen flex-col">
-        <MainHeader />
+        <MainHeader showNav={false} />
         <main className="flex-1 flex items-center justify-center bg-gradient-to-br from-gray-50 via-white to-blue-50">
           <div className="text-center">
             <Loader2 className="h-12 w-12 animate-spin text-blue-600 mx-auto mb-4" />
@@ -546,7 +580,7 @@ export default function JobApplyPage() {
   if (success) {
     return (
       <div className="flex min-h-screen flex-col">
-        <MainHeader />
+        <MainHeader showNav={false} />
         <main className="flex-1 flex flex-col items-center justify-center bg-gradient-to-br from-gray-50 via-white to-blue-50 px-4">
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
@@ -559,7 +593,7 @@ export default function JobApplyPage() {
             </div>
 
             {/* Success Message */}
-            <h2 className="text-2xl font-bold mb-4 text-center bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
+            <h2 className="text-2xl font-bold mb-4 text-center bg-gradient-to-r from-primary to-primary bg-clip-text text-transparent">
               Application Submitted!
             </h2>
             <p className="text-center mb-8 text-gray-600 leading-relaxed">
@@ -578,10 +612,10 @@ export default function JobApplyPage() {
             <div className="w-full space-y-3">
               <Button
                 asChild
-                className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
-                <Link href="/jobs">
+                className="w-full bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary">
+                <Link href={listBackHref}>
                   <ArrowLeft className="h-4 w-4 mr-2" />
-                  Back to Jobs
+                  {listBackLabel}
                 </Link>
               </Button>
               <Button
@@ -601,9 +635,9 @@ export default function JobApplyPage() {
   }
 
   // Check if user has required documents
-  const isGovernmentJob = job?.companyId?.isGovernment || false;
-  const hasPDS = documents.some(doc => doc.type === 'pds');
-  const hasResume = documents.some(doc => doc.type === 'resume');
+  const isGovernmentJob = checkGovernmentJob(job);
+  const hasPDS = hasPdsDocument(documents);
+  const hasResume = hasResumeDocument(documents);
   const hasRequiredDocument = isGovernmentJob ? hasPDS : hasResume;
   const missingDocument = isGovernmentJob
     ? 'PDS (Personal Data Sheet)'
@@ -613,7 +647,7 @@ export default function JobApplyPage() {
   if (!hasRequiredDocument && !loading) {
     return (
       <div className="flex min-h-screen flex-col">
-        <MainHeader />
+        <MainHeader showNav={false} />
         <main className="flex-1 relative bg-gradient-to-br from-gray-50 via-white to-blue-50">
           {/* Background Blobs */}
           <div className="absolute inset-0 overflow-hidden pointer-events-none">
@@ -626,8 +660,8 @@ export default function JobApplyPage() {
               style={{ animationDelay: '4s' }}></div>
           </div>
 
-          <div className="container relative z-10 py-8 md:py-12">
-            <div className="max-w-3xl mx-auto px-4 md:px-6">
+          <div className="relative z-10 w-full px-4 py-6 sm:px-6 md:px-8 lg:px-10 md:py-8">
+            <div className="mx-auto w-full max-w-none">
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -708,10 +742,19 @@ export default function JobApplyPage() {
                               </>
                             ) : (
                               <>
-                                This position requires a{' '}
+                                This is a <strong>private sector</strong>{' '}
+                                position and requires a{' '}
                                 <strong>Resume/CV</strong> to apply. Please
-                                upload your professional resume to proceed with
-                                your application.
+                                upload your professional resume from{' '}
+                                <strong>Profile → Manage Documents</strong>.
+                                {hasPDS && !hasResume && (
+                                  <>
+                                    {' '}
+                                    You already have a PDS on file — government
+                                    job postings use that instead; this listing
+                                    still needs a resume.
+                                  </>
+                                )}
                               </>
                             )}
                           </p>
@@ -747,7 +790,7 @@ export default function JobApplyPage() {
                                     </div>
                                     <p className="text-sm text-gray-700">
                                       Save/export as PDF and upload to
-                                      InteliHire
+                                      SmartHire Hub
                                     </p>
                                   </div>
                                 </>
@@ -780,7 +823,7 @@ export default function JobApplyPage() {
                             <Button
                               asChild
                               className="flex-1 bg-gradient-to-r from-orange-600 to-red-600 hover:from-orange-700 hover:to-red-700 shadow-lg">
-                              <Link href="/dashboard/applicant/documents">
+                              <Link href="/dashboard/applicant/profile?manageDocs=1">
                                 <Upload className="h-4 w-4 mr-2" />
                                 Upload {missingDocument}
                               </Link>
@@ -867,9 +910,9 @@ export default function JobApplyPage() {
                         variant="outline"
                         asChild
                         className="bg-white/60 backdrop-blur-sm border-white/50">
-                        <Link href={`/jobs/${job._id}`}>
+                        <Link href={returnTo || jobDetailHref}>
                           <ArrowLeft className="h-4 w-4 mr-2" />
-                          Back to Job Details
+                          {returnTo ? returnToLabel(returnTo) : 'Back to Job Details'}
                         </Link>
                       </Button>
                     </div>
@@ -885,23 +928,28 @@ export default function JobApplyPage() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <MainHeader />
+      <MainHeader showNav={false} />
       <main className="flex-1 relative bg-gradient-to-br from-gray-50 via-white to-blue-50">
         {/* Background Blobs */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
           <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
           <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full animate-float"
+            className="absolute top-40 right-20 w-72 h-72 bg-transparent rounded-full animate-float"
             style={{ animationDelay: '2s' }}></div>
           <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+            className="absolute bottom-20 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
             style={{ animationDelay: '4s' }}></div>
         </div>
 
-        <div className="container relative z-10 py-8 md:py-12">
-          <div className="max-w-4xl mx-auto px-4 md:px-6">
+        <div className="relative z-10 w-full px-4 py-6 sm:px-6 md:px-8 lg:px-10 md:py-8">
+          <div className="mx-auto w-full max-w-none">
             {existingApp ? (
-              <ApplicationStatusCard application={existingApp} user={user} />
+              <ApplicationStatusCard
+                application={existingApp}
+                user={user}
+                backHref={listBackHref}
+                backLabel={listBackLabel}
+              />
             ) : (
               <>
                 {/* Header */}
@@ -909,16 +957,16 @@ export default function JobApplyPage() {
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.5 }}
-                  className="text-center mb-8">
-                  <div className="flex items-center justify-center gap-3 mb-4">
-                    <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center">
+                  className="mb-8 text-center">
+                  <div className="mb-4 flex items-center justify-center gap-3">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-100">
                       <Briefcase className="h-6 w-6 text-blue-600" />
                     </div>
-                    <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
+                    <h1 className="bg-gradient-to-r from-primary to-primary bg-clip-text text-3xl font-bold text-transparent">
                       Apply for Position
                     </h1>
                   </div>
-                  <p className="text-gray-600 text-lg">
+                  <p className="text-lg text-gray-600">
                     Complete your application for this exciting opportunity
                   </p>
                 </motion.div>
@@ -930,19 +978,14 @@ export default function JobApplyPage() {
                   transition={{ duration: 0.5, delay: 0.1 }}
                   className="mb-8">
                   <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg rounded-3xl overflow-hidden">
-                    <CardHeader className="bg-gradient-to-r from-blue-600 to-purple-600 text-white p-6">
+                    <CardHeader className="bg-gradient-to-r from-primary to-primary text-white p-6">
                       <div className="flex items-start gap-4">
-                        <div className="w-16 h-16 rounded-xl bg-white/20 flex items-center justify-center overflow-hidden">
-                          {job.companyId?.logo ? (
-                            <img
-                              src={job.companyId.logo}
-                              alt={job.companyId.name}
-                              className="w-full h-full object-contain"
-                            />
-                          ) : (
-                            <Building className="h-8 w-8 text-white" />
-                          )}
-                        </div>
+                        <CompanyLogo
+                          logo={job.companyId?.logo}
+                          name={job.companyId?.name}
+                          className="h-16 w-16 rounded-xl bg-white/20"
+                          fallbackIconClassName="text-white"
+                        />
                         <div className="flex-1">
                           <CardTitle className="text-xl mb-2">
                             {job.title}
@@ -979,168 +1022,258 @@ export default function JobApplyPage() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.5, delay: 0.2 }}
                     className="mb-8">
-                    <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg rounded-3xl overflow-hidden">
-                      <CardHeader className="bg-gradient-to-r from-blue-50 to-blue-100 p-6">
-                        <div className="flex items-center gap-3">
-                          {/* {user.profilePicture && (
-                            <img
-                              src={`/${user.profilePicture.replace(
-                                /\\/g,
-                                '/'
-                              )}`}
-                              alt="Profile"
-                              className="h-12 w-12 rounded-full border object-cover"
-                            />
-                          )} */}
-                          <div>
-                            <CardTitle className="text-lg text-gray-900">
-                              Applicant Information
+                    <Card className="overflow-hidden rounded-3xl border border-border/60 bg-card shadow-lg">
+                      <CardHeader className="border-b border-border/60 bg-secondary/40 px-6 py-5">
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                            <User className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <CardTitle className="font-sans text-xl font-semibold tracking-tight text-foreground">
+                              Review your profile
                             </CardTitle>
-                            <p className="text-sm text-gray-600">
-                              Review your details before submitting your
-                              application
+                            <p className="mt-1 font-sans text-sm text-muted-foreground">
+                              Confirm these details look correct before you
+                              submit. You can update them anytime from your
+                              profile.
                             </p>
                           </div>
                         </div>
                       </CardHeader>
-                      <CardContent className="p-6">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2 text-sm mb-4">
-                          <div>
-                            <span className="font-medium text-gray-700">
-                              Name:
-                            </span>{' '}
-                            {user.firstName} {user.lastName}
+                      <CardContent className="space-y-8 p-6 font-sans">
+                        {/* Personal */}
+                        <section>
+                          <h3 className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                            Personal details
+                          </h3>
+                          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                            {[
+                              {
+                                label: 'Full name',
+                                value: `${user.firstName || ''} ${
+                                  user.lastName || ''
+                                }`.trim(),
+                                icon: User
+                              },
+                              {
+                                label: 'Email',
+                                value: user.email,
+                                icon: Mail
+                              },
+                              user.phoneNumber
+                                ? {
+                                    label: 'Phone',
+                                    value: user.phoneNumber,
+                                    icon: Phone
+                                  }
+                                : null,
+                              user.gender
+                                ? {
+                                    label: 'Gender',
+                                    value:
+                                      String(user.gender).charAt(0).toUpperCase() +
+                                      String(user.gender).slice(1),
+                                    icon: User
+                                  }
+                                : null,
+                              user.dob
+                                ? {
+                                    label: 'Date of birth',
+                                    value: new Date(
+                                      user.dob
+                                    ).toLocaleDateString('en-US', {
+                                      month: 'short',
+                                      day: 'numeric',
+                                      year: 'numeric'
+                                    }),
+                                    icon: Calendar
+                                  }
+                                : null,
+                              user.address
+                                ? {
+                                    label: 'Address',
+                                    value: [
+                                      user.address.street,
+                                      user.address.city,
+                                      user.address.province
+                                    ]
+                                      .filter(Boolean)
+                                      .join(', '),
+                                    icon: MapPin,
+                                    wide: true
+                                  }
+                                : null
+                            ]
+                              .filter(Boolean)
+                              .map((field: any) => (
+                                <div
+                                  key={field.label}
+                                  className={`rounded-xl border border-border/70 bg-muted/30 p-3.5 ${
+                                    field.wide
+                                      ? 'sm:col-span-2 xl:col-span-3'
+                                      : ''
+                                  }`}>
+                                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                                    <field.icon className="h-3 w-3" />
+                                    {field.label}
+                                  </div>
+                                  <p className="break-words text-sm font-medium leading-snug text-foreground">
+                                    {field.value || '—'}
+                                  </p>
+                                </div>
+                              ))}
                           </div>
-                          <div>
-                            <span className="font-medium text-gray-700">
-                              Email:
-                            </span>{' '}
-                            {user.email}
-                          </div>
-                          {user.phoneNumber && (
-                            <div>
-                              <span className="font-medium text-gray-700">
-                                Phone:
-                              </span>{' '}
-                              {user.phoneNumber}
-                            </div>
-                          )}
-                          {user.gender && (
-                            <div>
-                              <span className="font-medium text-gray-700">
-                                Gender:
-                              </span>{' '}
-                              {user.gender}
-                            </div>
-                          )}
-                          {user.dob && (
-                            <div>
-                              <span className="font-medium text-gray-700">
-                                Date of Birth:
-                              </span>{' '}
-                              {new Date(user.dob).toLocaleDateString()}
-                            </div>
-                          )}
-                          {user.address && (
-                            <div className="col-span-1 md:col-span-2">
-                              <span className="font-medium text-gray-700">
-                                Address:
-                              </span>{' '}
-                              {user.address.street || ''}{' '}
-                              {user.address.city || ''}{' '}
-                              {user.address.province || ''}
-                            </div>
-                          )}
-                        </div>
-                        <div className="border-t my-4" />
+                        </section>
+
                         {/* Experience */}
                         {user.experience && user.experience.length > 0 && (
-                          <div className="mb-4">
-                            <div className="flex items-center gap-2 mb-1">
-                              <Briefcase className="h-4 w-4 text-blue-400" />
-                              <span className="font-semibold text-blue-900">
-                                Experience
-                              </span>
+                          <section>
+                            <div className="mb-4 flex items-center gap-2">
+                              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                <Briefcase className="h-4 w-4" />
+                              </div>
+                              <div>
+                                <h3 className="text-sm font-semibold text-foreground">
+                                  Work experience
+                                </h3>
+                                <p className="text-xs text-muted-foreground">
+                                  {user.experience.length} role
+                                  {user.experience.length === 1 ? '' : 's'} on
+                                  your profile
+                                </p>
+                              </div>
                             </div>
-                            <ul className="pl-2 list-disc text-xs text-gray-700">
+                            <div className="grid gap-3 lg:grid-cols-2">
                               {user.experience.map((exp: any, i: number) => (
-                                <li key={exp._id || i} className="mb-1">
-                                  <span className="font-medium">
-                                    {exp.title || exp.position || ''}
-                                  </span>{' '}
-                                  at <span>{exp.company || ''}</span>
-                                  {exp.location && (
-                                    <span>, {exp.location}</span>
-                                  )}{' '}
-                                  {exp.type && <span>({exp.type})</span>}{' '}
-                                  {exp.start && <span>— {exp.start}</span>}
-                                  {exp.end && <span> to {exp.end}</span>}
-                                </li>
+                                <div
+                                  key={exp._id || i}
+                                  className="rounded-xl border border-border/70 bg-card p-4 shadow-sm">
+                                  <p className="text-sm font-semibold text-foreground">
+                                    {exp.title || exp.position || 'Role'}
+                                  </p>
+                                  <p className="mt-0.5 text-sm text-primary">
+                                    {exp.company || 'Company'}
+                                  </p>
+                                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                                    {exp.type && (
+                                      <span className="rounded-full bg-muted px-2 py-0.5">
+                                        {exp.type}
+                                      </span>
+                                    )}
+                                    {exp.location && (
+                                      <span className="inline-flex items-center gap-1">
+                                        <MapPin className="h-3 w-3" />
+                                        {exp.location}
+                                      </span>
+                                    )}
+                                    {(exp.start || exp.end) && (
+                                      <span className="inline-flex items-center gap-1">
+                                        <Calendar className="h-3 w-3" />
+                                        {[exp.start, exp.end || 'Present']
+                                          .filter(Boolean)
+                                          .join(' – ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               ))}
-                            </ul>
-                          </div>
+                            </div>
+                          </section>
                         )}
+
                         {/* Education */}
                         {user.education && user.education.length > 0 && (
-                          <div className="mb-4">
-                            <div className="flex items-center gap-2 mb-1">
-                              <GraduationCap className="h-4 w-4 text-blue-400" />
-                              <span className="font-semibold text-blue-900">
-                                Education
-                              </span>
+                          <section>
+                            <div className="mb-4 flex items-center gap-2">
+                              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-100 text-sky-700">
+                                <GraduationCap className="h-4 w-4" />
+                              </div>
+                              <div>
+                                <h3 className="text-sm font-semibold text-foreground">
+                                  Education
+                                </h3>
+                                <p className="text-xs text-muted-foreground">
+                                  Schools and degrees on your profile
+                                </p>
+                              </div>
                             </div>
-                            <ul className="pl-2 list-disc text-xs text-gray-700">
+                            <div className="grid gap-3 lg:grid-cols-2">
                               {user.education.map((e: any, i: number) => (
-                                <li key={e._id || i} className="mb-1">
-                                  {e.degree || e.course || e.field || ''} at{' '}
-                                  {e.school || e.institution || ''}{' '}
-                                  {e.yearGraduated
-                                    ? `(${e.yearGraduated})`
-                                    : ''}
-                                </li>
+                                <div
+                                  key={e._id || i}
+                                  className="rounded-xl border border-border/70 bg-card p-4 shadow-sm">
+                                  <p className="text-sm font-semibold text-foreground">
+                                    {e.degree || e.course || e.field || 'Program'}
+                                  </p>
+                                  <p className="mt-0.5 text-sm text-muted-foreground">
+                                    {e.school || e.institution || 'Institution'}
+                                  </p>
+                                  {e.yearGraduated && (
+                                    <p className="mt-2 text-xs text-muted-foreground">
+                                      Graduated {e.yearGraduated}
+                                    </p>
+                                  )}
+                                </div>
                               ))}
-                            </ul>
-                          </div>
+                            </div>
+                          </section>
                         )}
+
                         {/* Certifications */}
                         {user.certification &&
                           user.certification.length > 0 && (
-                            <div className="mb-4">
-                              <div className="flex items-center gap-2 mb-1">
-                                <FileText className="h-4 w-4 text-blue-400" />
-                                <span className="font-semibold text-blue-900">
-                                  Certifications
-                                </span>
+                            <section>
+                              <div className="mb-4 flex items-center gap-2">
+                                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+                                  <Award className="h-4 w-4" />
+                                </div>
+                                <div>
+                                  <h3 className="text-sm font-semibold text-foreground">
+                                    Certifications
+                                  </h3>
+                                  <p className="text-xs text-muted-foreground">
+                                    {user.certification.length} credential
+                                    {user.certification.length === 1
+                                      ? ''
+                                      : 's'}{' '}
+                                    listed
+                                  </p>
+                                </div>
                               </div>
-                              <ul className="pl-2 list-disc text-xs text-gray-700">
-                                {user.certification.map((c: any, i: number) => (
-                                  <li key={c._id || i} className="mb-1">
-                                    {c.name || ''}{' '}
-                                    {c.issuer ? `- ${c.issuer}` : ''}{' '}
-                                    {c.year ? `(${c.year})` : ''}
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
+                              <div className="flex flex-wrap gap-2">
+                                {user.certification.map((c: any, i: number) => {
+                                  const label = [
+                                    c.name,
+                                    c.issuer ? `· ${c.issuer}` : null,
+                                    c.year ? `(${c.year})` : null
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' ');
+                                  return (
+                                    <span
+                                      key={c._id || i}
+                                      className="inline-flex max-w-full items-center rounded-full border border-primary/15 bg-primary/5 px-3 py-1.5 text-xs font-medium text-foreground">
+                                      <span className="truncate">{label}</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </section>
                           )}
+
                         {/* Document Being Used */}
-                        <div className="border-t my-4" />
-                        <div className="flex items-center gap-2 mb-3">
-                          <Upload className="h-4 w-4 text-blue-600" />
-                          <span className="font-semibold text-blue-900">
-                            Document for Application
+                        <div className="border-t border-border/60 pt-6">
+                        <div className="mb-3 flex items-center gap-2">
+                          <Upload className="h-4 w-4 text-primary" />
+                          <span className="text-sm font-semibold text-foreground">
+                            Document for this application
                           </span>
                         </div>
 
                         {(() => {
-                          const isGovernmentJob =
-                            job?.companyId?.isGovernment || false;
-                          const pdsDoc = documents.find(
-                            doc => doc.type === 'pds'
-                          );
-                          const resumeDoc = documents.find(
-                            doc => doc.type === 'resume'
-                          );
+                          const isGovernmentJob = checkGovernmentJob(job);
+                          const pdsDoc = findPdsDocument(documents);
+                          const resumeDoc = findResumeDocument(documents);
                           const docToUse = isGovernmentJob ? pdsDoc : resumeDoc;
                           const docType = isGovernmentJob ? 'PDS' : 'Resume/CV';
 
@@ -1157,7 +1290,7 @@ export default function JobApplyPage() {
                                       This {isGovernmentJob ? 'government' : ''}{' '}
                                       position requires a {docType}.{' '}
                                       <Link
-                                        href="/dashboard/applicant/documents"
+                                        href="/dashboard/applicant/profile?manageDocs=1"
                                         className="text-orange-900 underline font-medium">
                                         Upload your {docType} →
                                       </Link>
@@ -1284,9 +1417,9 @@ export default function JobApplyPage() {
                                         );
                                       } catch (error: any) {
                                         if (error.response?.status === 404) {
-                                          toast.info(
-                                            'Resume is still being processed by AI. Please wait a moment and try again.',
-                                            { duration: 5000 }
+                                          toast.error(
+                                            'Could not load resume preview. Your uploaded file is still valid for applying.',
+                                            { duration: 6000 }
                                           );
                                         } else {
                                           toast.error(
@@ -1351,6 +1484,7 @@ export default function JobApplyPage() {
                             </div>
                           );
                         })()}
+                        </div>
                         <div className="mt-6 flex justify-end">
                           <Button
                             variant="outline"
@@ -1401,7 +1535,7 @@ export default function JobApplyPage() {
                         )}
                         <Button
                           type="submit"
-                          className="w-full text-lg py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
+                          className="w-full text-lg py-3 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg"
                           size="lg"
                           disabled={submitting}>
                           {submitting ? (
@@ -1432,10 +1566,10 @@ export default function JobApplyPage() {
                 asChild
                 className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
                 <Link
-                  href={`/jobs/${job._id}`}
+                  href={returnTo || jobDetailHref}
                   className="inline-flex items-center gap-2">
                   <ArrowLeft className="h-4 w-4" />
-                  Back to Job Details
+                  {returnTo ? returnToLabel(returnTo) : 'Back to Job Details'}
                 </Link>
               </Button>
             </motion.div>

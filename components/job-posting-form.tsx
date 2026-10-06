@@ -26,6 +26,8 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Checkbox } from '@/components/ui/checkbox';
 import { jobAPI, companyAPI, categoryAPI } from '@/lib/api-service';
+import { normalizeApiList } from '@/lib/normalize-api-list';
+import { parseSafeDate } from '@/lib/safe-date';
 import { useToast } from '@/components/ui/use-toast';
 import { Badge } from '@/components/ui/badge';
 import { ScoringConfigForm } from '@/components/scoring-config-form';
@@ -41,6 +43,9 @@ interface Company {
   _id: string;
   name: string;
   isVerified?: boolean;
+  verificationStatus?: string;
+  status?: string;
+  verifiedAt?: string | Date;
   address?: {
     street?: string;
     city?: string;
@@ -98,12 +103,18 @@ interface JobPostingFormProps {
   initialData?: Partial<FormData>;
   onSubmit?: (data: any) => Promise<void>;
   isEditing?: boolean;
+  /** Lock company to this ID (employer portal) */
+  fixedCompanyId?: string;
+  /** Controls redirect after create and company picker behavior */
+  mode?: 'admin' | 'employer';
 }
 
 export function JobPostingForm({
   initialData,
   onSubmit,
-  isEditing
+  isEditing,
+  fixedCompanyId,
+  mode = 'admin'
 }: JobPostingFormProps) {
   const router = useRouter();
   const { toast } = useToast();
@@ -117,6 +128,33 @@ export function JobPostingForm({
   const [scoringMode, setScoringMode] = useState<
     'company' | 'system' | 'custom'
   >('company');
+
+  const isCompanyVerified = (company: Company) => {
+    if (company.isVerified) return true;
+    if (typeof company.verificationStatus === 'string') {
+      return company.verificationStatus.toLowerCase() === 'verified';
+    }
+    if (typeof company.status === 'string') {
+      return company.status.toLowerCase() === 'verified';
+    }
+    return Boolean(company.verifiedAt);
+  };
+
+  /** Load merged company scoring (fills empty DB shells with system defaults) */
+  const loadCompanyScoringConfig = async (companyId: string) => {
+    try {
+      const res = await companyAPI.getScoringConfig(companyId);
+      const config = res?.scoringConfig || res;
+      if (config && typeof config === 'object') {
+        setScoringConfig(config as ScoringCriteria);
+        return config as ScoringCriteria;
+      }
+    } catch (error) {
+      console.error('Error loading company scoring config:', error);
+    }
+    setScoringConfig(DEFAULT_SCORING_CONFIG);
+    return DEFAULT_SCORING_CONFIG;
+  };
 
   const [formData, setFormData] = useState<FormData>({
     title: '',
@@ -173,12 +211,8 @@ export function JobPostingForm({
           initialData.categoryId !== null
             ? (initialData.categoryId as { _id: string })._id
             : initialData.categoryId || '',
-        postedDate: initialData.postedDate
-          ? new Date(initialData.postedDate)
-          : prev.postedDate,
-        expiryDate: initialData.expiryDate
-          ? new Date(initialData.expiryDate)
-          : prev.expiryDate,
+        postedDate: parseSafeDate(initialData.postedDate) || prev.postedDate,
+        expiryDate: parseSafeDate(initialData.expiryDate) || prev.expiryDate,
         skills: Array.isArray(initialData.skills)
           ? initialData.skills.join(', ')
           : initialData.skills || '',
@@ -213,7 +247,8 @@ export function JobPostingForm({
     if (
       companies.length > 0 &&
       formData.companyId &&
-      !companies.some(c => c._id === formData.companyId)
+      !companies.some(c => c._id === formData.companyId) &&
+      !(fixedCompanyId || mode === 'employer')
     ) {
       setFormData(prev => ({ ...prev, companyId: '' }));
     }
@@ -224,49 +259,127 @@ export function JobPostingForm({
     ) {
       setFormData(prev => ({ ...prev, categoryId: '' }));
     }
-  }, [companies, categories]);
+  }, [companies, categories, fixedCompanyId, mode]);
 
-  // Load companies and categories on component mount
+  // Load companies and categories independently so one failure doesn't wipe both
   useEffect(() => {
-    const loadData = async () => {
+    const notify = (
+      title: string,
+      description?: string,
+      variant?: 'default' | 'destructive'
+    ) => {
+      toast({ title, description, variant });
+    };
+
+    const loadCategories = async () => {
       try {
-        // Fetch companies and categories from API
-        const [companiesData, categoriesData] = await Promise.all([
-          companyAPI.getCompanies(),
-          categoryAPI.getCategories()
-        ]);
-
-        const loadedCompanies = companiesData.companies || companiesData || [];
-        const loadedCategories =
-          categoriesData.categories || categoriesData || [];
-
-        // Filter to show only verified companies
-        const verifiedCompanies = loadedCompanies.filter(
-          (company: Company) => company.isVerified
-        );
-
-        setCompanies(verifiedCompanies);
+        const categoriesData = await categoryAPI.getCategories();
+        const loadedCategories = normalizeApiList<Category>(categoriesData, [
+          'categories',
+          'data',
+          'items',
+          'results'
+        ]).filter(category => category?._id && category?.name);
         setCategories(loadedCategories);
 
-        // Show helpful message if no verified companies exist
-        if (verifiedCompanies.length === 0) {
-          toast.warning('No verified companies found', {
-            description:
-              'Please verify companies in the Company Management section first.'
-          });
+        if (loadedCategories.length === 0) {
+          notify(
+            'No job categories found',
+            'Default categories should seed automatically. Refresh or contact an admin.'
+          );
         }
       } catch (error) {
-        console.error('Error loading data:', error);
-        toast.error('Failed to load companies and categories', {
-          description: 'Please check your connection and try again.'
-        });
-        setCompanies([]);
+        console.error('Error loading categories:', error);
         setCategories([]);
+        notify(
+          'Failed to load categories',
+          'Please refresh and try again.',
+          'destructive'
+        );
       }
     };
 
-    loadData();
-  }, []);
+    const loadCompanies = async () => {
+      try {
+        if (fixedCompanyId || mode === 'employer') {
+          let company;
+          try {
+            company = fixedCompanyId
+              ? await companyAPI.getCompanyById(fixedCompanyId)
+              : await companyAPI.getMyCompany();
+          } catch {
+            company = null;
+          }
+
+          if (company?._id) {
+            setCompanies([company]);
+            setFormData(prev => ({
+              ...prev,
+              companyId: company._id,
+              ...(company.address
+                ? {
+                    location:
+                      [
+                        company.address.street,
+                        company.address.city,
+                        company.address.province,
+                        company.address.zipCode
+                      ]
+                        .filter(Boolean)
+                        .join(', ') || prev.location
+                  }
+                : {})
+            }));
+            await loadCompanyScoringConfig(company._id);
+            setScoringMode('company');
+          } else {
+            setCompanies([]);
+            notify(
+              'No company linked to your account',
+              'Ask an admin to link a company before posting jobs.',
+              'destructive'
+            );
+          }
+          return;
+        }
+
+        const companiesData = await companyAPI.getCompanies({
+          limit: 100,
+          page: 1
+        });
+        const loadedCompanies = normalizeApiList<Company>(companiesData, [
+          'companies',
+          'data',
+          'items',
+          'results'
+        ]);
+
+        const verifiedCompanies = loadedCompanies.filter(company =>
+          isCompanyVerified(company)
+        );
+
+        setCompanies(verifiedCompanies);
+
+        if (verifiedCompanies.length === 0) {
+          notify(
+            'No verified companies found',
+            'Please verify companies in Company Management first.'
+          );
+        }
+      } catch (error) {
+        console.error('Error loading companies:', error);
+        setCompanies([]);
+        notify(
+          'Failed to load companies',
+          'Please refresh and try again.',
+          'destructive'
+        );
+      }
+    };
+
+    loadCategories();
+    loadCompanies();
+  }, [fixedCompanyId, mode]);
 
   const handleInputChange = (field: string, value: any) => {
     setFormData(prev => ({
@@ -305,39 +418,23 @@ export function JobPostingForm({
         }
       }
 
-      // Load company's scoring configuration
+      // Load merged company scoring (never use raw incomplete DB shells)
       try {
-        const companyDetails = await companyAPI.getCompanyById(companyId);
+        await loadCompanyScoringConfig(companyId);
+        setScoringMode('company');
+        setFormData(prev => ({
+          ...prev,
+          jobScoringConfig: {
+            useCompanyDefault: true,
+            useSystemDefault: false,
+            customScoring: undefined
+          }
+        }));
 
-        if (companyDetails.scoringConfig) {
-          setScoringConfig(companyDetails.scoringConfig);
-          setScoringMode('company');
-          setFormData(prev => ({
-            ...prev,
-            jobScoringConfig: {
-              useCompanyDefault: true,
-              useSystemDefault: false,
-              customScoring: undefined
-            }
-          }));
-
-          toast({
-            title: 'Scoring configuration loaded',
-            description: `Using ${selectedCompany.name}'s scoring criteria. You can customize in the Scoring tab.`
-          });
-        } else {
-          // Use default if company has no custom config
-          setScoringConfig(DEFAULT_SCORING_CONFIG);
-          setScoringMode('system');
-          setFormData(prev => ({
-            ...prev,
-            jobScoringConfig: {
-              useCompanyDefault: false,
-              useSystemDefault: true,
-              customScoring: undefined
-            }
-          }));
-        }
+        toast({
+          title: 'Scoring configuration loaded',
+          description: `Using ${selectedCompany.name}'s scoring criteria. You can customize in the Scoring tab.`
+        });
       } catch (error) {
         console.error('Error loading company scoring config:', error);
         toast({
@@ -350,38 +447,41 @@ export function JobPostingForm({
     }
   };
 
+  // Keep free-text while typing so commas remain; split to arrays only on submit.
   const handleSkillsChange = (value: string) => {
-    // Convert comma-separated skills to array
-    const skillsArray = value
-      .split(',')
-      .map(skill => skill.trim())
-      .filter(skill => skill);
     setFormData(prev => ({
       ...prev,
-      skills: skillsArray
+      skills: value
     }));
   };
 
   const handleEligibilityChange = (value: string) => {
-    // Convert comma-separated eligibility to array
-    const eligibilityArray = value
-      .split(',')
-      .map(item => item.trim())
-      .filter(item => item);
     setFormData(prev => ({
       ...prev,
-      eligibility: eligibilityArray
+      eligibility: value
     }));
   };
 
-  const handleScoringModeChange = (mode: 'company' | 'system' | 'custom') => {
+  const splitCommaList = (value: string[] | string | undefined | null) => {
+    if (Array.isArray(value)) {
+      return value.map(item => String(item).trim()).filter(Boolean);
+    }
+    return String(value || '')
+      .split(',')
+      .map(item => item.trim())
+      .filter(Boolean);
+  };
+
+  const handleScoringModeChange = async (
+    mode: 'company' | 'system' | 'custom'
+  ) => {
     setScoringMode(mode);
 
     if (mode === 'company') {
-      // Use company's config
-      const selectedCompany = companies.find(c => c._id === formData.companyId);
-      if (selectedCompany?.scoringConfig) {
-        setScoringConfig(selectedCompany.scoringConfig);
+      if (formData.companyId) {
+        await loadCompanyScoringConfig(formData.companyId);
+      } else {
+        setScoringConfig(DEFAULT_SCORING_CONFIG);
       }
       setFormData(prev => ({
         ...prev,
@@ -392,7 +492,6 @@ export function JobPostingForm({
         }
       }));
     } else if (mode === 'system') {
-      // Use system default
       setScoringConfig(DEFAULT_SCORING_CONFIG);
       setFormData(prev => ({
         ...prev,
@@ -438,41 +537,41 @@ export function JobPostingForm({
     setIsLoading(true);
     try {
       // Prepare the data for submission
+      const parseOptionalFloat = (value: string) => {
+        if (!value?.toString().trim()) return undefined;
+        const parsed = Number.parseFloat(value);
+        return Number.isFinite(parsed) ? parsed : undefined;
+      };
+      const parseOptionalInt = (value: string) => {
+        if (!value?.toString().trim()) return undefined;
+        const parsed = Number.parseInt(value, 10);
+        return Number.isFinite(parsed) ? parsed : undefined;
+      };
+      const parseRequiredInt = (value: string | number, fallback = 1) => {
+        const parsed = Number.parseInt(String(value), 10);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+      };
+      const parsedApplicationDeadline = formData.applicationDeadline
+        ? new Date(formData.applicationDeadline)
+        : undefined;
+
       const jobData: any = {
         ...formData,
         // jobScoringConfig already in formData with correct structure
-        salaryMin: formData.salaryMin
-          ? parseFloat(formData.salaryMin)
-          : undefined,
-        salaryMax: formData.salaryMax
-          ? parseFloat(formData.salaryMax)
-          : undefined,
-        experienceYearsMin: formData.experienceYearsMin
-          ? parseInt(formData.experienceYearsMin)
-          : undefined,
-        experienceYearsMax: formData.experienceYearsMax
-          ? parseInt(formData.experienceYearsMax)
-          : undefined,
-        positionCount: parseInt(formData.positionCount.toString()),
-        applicationDeadline: formData.applicationDeadline
-          ? new Date(formData.applicationDeadline)
-          : undefined,
+        salaryMin: parseOptionalFloat(formData.salaryMin),
+        salaryMax: parseOptionalFloat(formData.salaryMax),
+        experienceYearsMin: parseOptionalInt(formData.experienceYearsMin),
+        experienceYearsMax: parseOptionalInt(formData.experienceYearsMax),
+        positionCount: parseRequiredInt(formData.positionCount, 1),
+        applicationDeadline:
+          parsedApplicationDeadline &&
+          !Number.isNaN(parsedApplicationDeadline.getTime())
+            ? parsedApplicationDeadline
+            : undefined,
         postedDate: new Date(formData.postedDate),
         expiryDate: new Date(formData.expiryDate),
-        skills:
-          typeof formData.skills === 'string'
-            ? formData.skills
-                .split(',')
-                .map(s => s.trim())
-                .filter(Boolean)
-            : formData.skills,
-        eligibility:
-          typeof formData.eligibility === 'string'
-            ? formData.eligibility
-                .split(',')
-                .map(s => s.trim())
-                .filter(Boolean)
-            : formData.eligibility
+        skills: splitCommaList(formData.skills),
+        eligibility: splitCommaList(formData.eligibility)
       };
       Object.keys(jobData).forEach(key => {
         if (
@@ -491,7 +590,11 @@ export function JobPostingForm({
           title: 'Success',
           description: 'Job posting created successfully!'
         });
-        router.push('/dashboard/admin/jobs');
+        router.push(
+          mode === 'employer'
+            ? '/dashboard/employer/jobs'
+            : '/dashboard/admin/jobs'
+        );
       }
     } catch (error: any) {
       console.error('Error submitting job:', error);
@@ -537,10 +640,7 @@ export function JobPostingForm({
 
     if (!formData.educationLevel) errors.push('Education level is required');
     if (!formData.experienceLevel) errors.push('Experience level is required');
-    if (
-      !formData.skills ||
-      (Array.isArray(formData.skills) && formData.skills.length === 0)
-    ) {
+    if (splitCommaList(formData.skills).length === 0) {
       errors.push('Required skills are needed');
     }
 
@@ -681,40 +781,48 @@ export function JobPostingForm({
                     <Label htmlFor="companyId">
                       Company <span className="text-red-500">*</span>
                     </Label>
-                    <Select
-                      value={formData.companyId}
-                      onValueChange={handleCompanyChange}>
-                      <SelectTrigger id="companyId">
-                        <SelectValue placeholder="Select verified company" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {companies.length === 0 ? (
-                          <div className="p-2 text-sm text-muted-foreground">
-                            No verified companies available
-                          </div>
-                        ) : (
-                          companies.map(company => (
-                            <SelectItem key={company._id} value={company._id}>
-                              <div className="flex items-center gap-2">
-                                {company.name}
-                                {company.isVerified && (
-                                  <Badge
-                                    variant="secondary"
-                                    className="text-xs">
-                                    ✓ Verified
-                                  </Badge>
-                                )}
-                              </div>
-                            </SelectItem>
-                          ))
-                        )}
-                      </SelectContent>
-                    </Select>
-                    {companies.length > 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        Only verified companies are shown
-                      </p>
+                    {fixedCompanyId || mode === 'employer' ? (
+                      <div className="flex h-10 items-center rounded-md border border-input bg-muted/40 px-3 text-sm">
+                        {companies.find(c => c._id === formData.companyId)
+                          ?.name || 'Loading company…'}
+                      </div>
+                    ) : (
+                      <Select
+                        value={formData.companyId}
+                        onValueChange={handleCompanyChange}>
+                        <SelectTrigger id="companyId">
+                          <SelectValue placeholder="Select verified company" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {companies.length === 0 ? (
+                            <div className="p-2 text-sm text-muted-foreground">
+                              No verified companies available
+                            </div>
+                          ) : (
+                            companies.map(company => (
+                              <SelectItem key={company._id} value={company._id}>
+                                <div className="flex items-center gap-2">
+                                  {company.name}
+                                  {company.isVerified && (
+                                    <Badge
+                                      variant="secondary"
+                                      className="text-xs">
+                                      ✓ Verified
+                                    </Badge>
+                                  )}
+                                </div>
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
                     )}
+                    {!(fixedCompanyId || mode === 'employer') &&
+                      companies.length > 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          Only verified companies are shown
+                        </p>
+                      )}
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="categoryId">
@@ -729,13 +837,27 @@ export function JobPostingForm({
                         <SelectValue placeholder="Select category" />
                       </SelectTrigger>
                       <SelectContent>
-                        {categories.map(category => (
-                          <SelectItem key={category._id} value={category._id}>
-                            {category.name}
-                          </SelectItem>
-                        ))}
+                        {categories.length === 0 ? (
+                          <div className="p-2 text-sm text-muted-foreground">
+                            No categories available
+                          </div>
+                        ) : (
+                          categories.map(category => (
+                            <SelectItem
+                              key={category._id}
+                              value={String(category._id)}>
+                              {category.name}
+                            </SelectItem>
+                          ))
+                        )}
                       </SelectContent>
                     </Select>
+                    {categories.length === 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Categories are seeded from the API. Refresh if this stays
+                        empty.
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1011,7 +1133,7 @@ export function JobPostingForm({
                   </Label>
                   <Textarea
                     id="skills"
-                    placeholder="Enter required skills (comma separated)"
+                    placeholder="e.g. JavaScript, React, Project Management"
                     className="min-h-[100px]"
                     required
                     value={
@@ -1021,6 +1143,10 @@ export function JobPostingForm({
                     }
                     onChange={e => handleSkillsChange(e.target.value)}
                   />
+                  <p className="text-xs text-muted-foreground">
+                    Separate each skill with a comma. Example: JavaScript,
+                    React, Communication
+                  </p>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="eligibility">
@@ -1028,7 +1154,7 @@ export function JobPostingForm({
                   </Label>
                   <Textarea
                     id="eligibility"
-                    placeholder="Enter required eligibility or certifications (comma separated)"
+                    placeholder="e.g. Civil Service Eligibility, PRC License, PMP"
                     className="min-h-[100px]"
                     value={
                       Array.isArray(formData.eligibility)
@@ -1037,6 +1163,10 @@ export function JobPostingForm({
                     }
                     onChange={e => handleEligibilityChange(e.target.value)}
                   />
+                  <p className="text-xs text-muted-foreground">
+                    Separate each eligibility or certification with a comma.
+                    Example: Civil Service Professional, PRC License
+                  </p>
                 </div>
               </CardContent>
             </Card>
@@ -1215,36 +1345,50 @@ export function JobPostingForm({
                           : 'This job will use the system default scoring configuration shown below.'}
                       </p>
                       <div className="bg-gray-50 p-4 rounded-lg space-y-3">
-                        {Object.entries(scoringConfig).map(
-                          ([key, criterion]) => (
+                        {Object.entries(scoringConfig).map(([key, criterion]) => {
+                          const fallback =
+                            DEFAULT_SCORING_CONFIG[
+                              key as keyof ScoringCriteria
+                            ];
+                          const label =
+                            criterion?.label || fallback?.label || key;
+                          const description =
+                            criterion?.description ||
+                            fallback?.description ||
+                            '';
+                          const weight =
+                            criterion?.weight ?? fallback?.weight ?? 0;
+                          const maxPoints =
+                            criterion?.maxPoints ?? fallback?.maxPoints ?? 0;
+                          const enabled =
+                            criterion?.enabled ?? fallback?.enabled ?? true;
+
+                          return (
                             <div
                               key={key}
                               className="flex items-center justify-between p-3 bg-white rounded border">
                               <div className="flex items-center gap-3">
-                                <Checkbox
-                                  checked={criterion.enabled}
-                                  disabled
-                                />
+                                <Checkbox checked={!!enabled} disabled />
                                 <div>
-                                  <div className="font-medium">
-                                    {criterion.label}
-                                  </div>
-                                  <div className="text-xs text-muted-foreground">
-                                    {criterion.description}
-                                  </div>
+                                  <div className="font-medium">{label}</div>
+                                  {description ? (
+                                    <div className="text-xs text-muted-foreground">
+                                      {description}
+                                    </div>
+                                  ) : null}
                                 </div>
                               </div>
                               <div className="text-right">
                                 <div className="text-sm font-bold text-blue-600">
-                                  {criterion.weight}%
+                                  {weight}%
                                 </div>
                                 <div className="text-xs text-muted-foreground">
-                                  Max: {criterion.maxPoints}pts
+                                  Max: {maxPoints}pts
                                 </div>
                               </div>
                             </div>
-                          )
-                        )}
+                          );
+                        })}
                       </div>
                       <p className="text-xs text-muted-foreground italic mt-2">
                         ℹ️ To customize these values, select "Customize for This
@@ -1330,13 +1474,12 @@ export function JobPostingForm({
                     Application Deadline
                   </Label>
                   <DatePicker
-                    date={
-                      formData.applicationDeadline
-                        ? new Date(formData.applicationDeadline)
-                        : undefined
-                    }
+                    date={parseSafeDate(formData.applicationDeadline) || undefined}
                     onSelect={date =>
-                      handleInputChange('applicationDeadline', date)
+                      handleInputChange(
+                        'applicationDeadline',
+                        date ? date.toISOString() : ''
+                      )
                     }
                     placeholder="Select application deadline"
                   />
@@ -1376,7 +1519,13 @@ export function JobPostingForm({
               </Button>
             ) : (
               <Button type="submit" disabled={isLoading}>
-                {isLoading ? 'Creating...' : 'Create Job Posting'}
+                {isLoading
+                  ? isEditing
+                    ? 'Saving...'
+                    : 'Creating...'
+                  : isEditing
+                    ? 'Save Changes'
+                    : 'Create Job Posting'}
               </Button>
             )}
           </div>

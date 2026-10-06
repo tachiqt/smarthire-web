@@ -34,48 +34,51 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    /* SmartHire Hub — navy primary + logo blue, cooler gray-blue canvas */
+    --background: 210 22% 95%;
+    --foreground: 215 25% 12%;
+    --card: 210 40% 99%;
+    --card-foreground: 215 25% 12%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
-    --radius: 0.5rem;
+    --popover-foreground: 215 25% 12%;
+    --primary: 212 100% 22%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 28% 92%;
+    --secondary-foreground: 212 100% 22%;
+    --muted: 210 18% 90%;
+    --muted-foreground: 215 12% 32%;
+    --accent: 217 85% 56%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 18% 82%;
+    --input: 214 18% 82%;
+    --ring: 212 100% 22%;
+    --radius: 0.75rem;
+    --hero-glow: 212 100% 30%;
+    --brand-blue: 217 85% 56%;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 224.3 76.3% 48%;
+    --background: 212 40% 8%;
+    --foreground: 210 17% 96%;
+    --card: 212 35% 12%;
+    --card-foreground: 210 17% 96%;
+    --popover: 212 35% 12%;
+    --popover-foreground: 210 17% 96%;
+    --primary: 212 90% 62%;
+    --primary-foreground: 212 100% 12%;
+    --secondary: 212 25% 16%;
+    --secondary-foreground: 210 17% 96%;
+    --muted: 212 25% 16%;
+    --muted-foreground: 215 12% 65%;
+    --accent: 45 90% 55%;
+    --accent-foreground: 48 100% 12%;
+    --destructive: 0 62% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 212 20% 22%;
+    --input: 212 20% 22%;
+    --ring: 212 90% 62%;
   }
 }
 
@@ -84,7 +87,69 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  }
+  .font-display {
+    font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  }
+}
+
+@layer components {
+  .page-shell {
+    @apply relative min-h-screen bg-background;
+  }
+
+  .dashboard-surface {
+    @apply min-w-0 max-w-full rounded-2xl border border-border/70 bg-card/90 text-card-foreground shadow-sm;
+  }
+
+  .surface {
+    @apply bg-card text-card-foreground border border-border/50 shadow-sm rounded-2xl;
+  }
+
+  .brand-mark {
+    font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+    @apply text-xl font-bold tracking-tight text-primary;
+  }
+
+  .section-pad {
+    @apply w-full px-3 py-12 sm:px-4 md:px-5 md:py-16 lg:px-6 lg:py-20;
+  }
+
+  .input-readable {
+    @apply bg-white text-gray-900 caret-gray-900 placeholder:text-gray-500 border-border;
+  }
+
+  .cta-primary {
+    @apply bg-primary text-primary-foreground hover:bg-primary/90 transition-colors duration-200;
+  }
+
+  .cta-gold {
+    @apply bg-accent text-accent-foreground font-bold hover:brightness-105 transition-all duration-200;
+  }
+
+  .hero-fade-in {
+    animation: heroFadeIn 0.7s ease-out both;
+  }
+
+  .label-caps {
+    @apply text-[12px] font-bold uppercase tracking-[0.05em];
+  }
+}
+
+@keyframes heroFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -229,7 +294,7 @@
 
 /* Gradient Text */
 .gradient-text {
-  @apply bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent;
+  @apply text-primary font-semibold;
 }
 
 .gradient-text-gold {

@@ -4,18 +4,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import {
   Briefcase,
-  Building,
   MapPin,
   Clock,
   Star,
-  TrendingUp,
   Calendar,
   Eye,
   Bookmark,
-  Share2,
   PhilippinePeso
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { CompanyLogo } from '@/components/company-logo';
 
 export type JobCard = {
   id: string;
@@ -71,17 +69,11 @@ function JobCard({ job }: { job: JobCard }) {
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-gray-50 rounded-lg border flex items-center justify-center group-hover:scale-105 transition-transform">
-              {job.logo ? (
-                <img
-                  src={job.logo}
-                  alt={job.company}
-                  className="object-contain h-8 w-8 rounded"
-                />
-              ) : (
-                <Building className="h-6 w-6 text-gray-400" />
-              )}
-            </div>
+            <CompanyLogo
+              logo={job.logo}
+              name={job.company}
+              className="h-12 w-12 rounded-lg border bg-gray-50 group-hover:scale-105 transition-transform"
+            />
             <div className="flex-1 min-w-0">
               <h3 className="font-semibold text-gray-900 group-hover:text-brand-blue transition-colors truncate">
                 {job.title}

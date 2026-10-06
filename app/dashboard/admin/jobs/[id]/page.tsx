@@ -25,11 +25,19 @@ import {
   MapPin,
   Building,
   Briefcase,
-  Download
+  Download,
+  Loader2
 } from 'lucide-react';
 import Link from 'next/link';
 import { jobAPI, authAPI, applicationAPI } from '@/lib/api-service';
+import { getDashboardPath } from '@/lib/auth-routing';
 import { useToast } from '@/components/ui/use-toast';
+import {
+  DashboardShell,
+  DashboardPageHeader
+} from '@/components/dashboard-shell';
+import { formatSafeDate } from '@/lib/safe-date';
+import { resolveApplicationTotal } from '@/lib/application-count';
 
 interface Job {
   _id: string;
@@ -77,6 +85,7 @@ export default function JobDetailsPage() {
   const { toast } = useToast();
   const [job, setJob] = useState<Job | null>(null);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [realApplicationCount, setRealApplicationCount] = useState<number>(0);
 
   const jobId = params.id as string;
@@ -95,7 +104,7 @@ export default function JobDetailsPage() {
           description: 'You do not have permission to access this page',
           variant: 'destructive'
         });
-        router.push('/dashboard');
+        router.push(getDashboardPath(user.role));
         return;
       }
     };
@@ -103,14 +112,18 @@ export default function JobDetailsPage() {
     checkAuth();
   }, [router, toast]);
 
-  // Load real application count
+  // Load real application count (API defaults to page size 10 — use `total`)
   const loadApplicationCount = async () => {
     try {
-      const response = await applicationAPI.getAdminApplications({ jobId });
-      const applications = response.applications || [];
-      setRealApplicationCount(applications.length);
+      const response = await applicationAPI.getAdminApplications({
+        jobId,
+        page: 1,
+        limit: 1
+      });
+      setRealApplicationCount(resolveApplicationTotal(response));
     } catch (error) {
       console.error('Error loading application count:', error);
+      setRealApplicationCount(0);
     }
   };
 
@@ -141,28 +154,30 @@ export default function JobDetailsPage() {
     }
   }, [jobId, router, toast]);
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
-  };
+  const formatDate = (dateString: unknown) => formatSafeDate(dateString);
 
   const formatSalary = (
-    min: number,
-    max: number,
-    currency: string,
-    period: string
+    min?: number | null,
+    max?: number | null,
+    currency = 'PHP',
+    period = 'monthly'
   ) => {
-    return `${currency} ${min.toLocaleString()} - ${max.toLocaleString()} per ${period}`;
+    const hasMin = typeof min === 'number' && Number.isFinite(min);
+    const hasMax = typeof max === 'number' && Number.isFinite(max);
+    if (!hasMin && !hasMax) return 'Not specified';
+    if (hasMin && hasMax) {
+      return `${currency} ${min!.toLocaleString()} - ${max!.toLocaleString()} per ${period}`;
+    }
+    if (hasMin) return `${currency} ${min!.toLocaleString()}+ per ${period}`;
+    return `Up to ${currency} ${max!.toLocaleString()} per ${period}`;
   };
 
   // Handle export job applicants
   const handleExportJobApplicants = async () => {
-    if (!job) return;
+    if (!job || exporting) return;
 
     try {
+      setExporting(true);
       const blob = await applicationAPI.exportJobApplicants(job._id, 'csv');
 
       // Create download link
@@ -188,6 +203,8 @@ export default function JobDetailsPage() {
         description: 'Failed to export job applicants',
         variant: 'destructive'
       });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -208,93 +225,74 @@ export default function JobDetailsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen">
-        <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-          <p className="text-gray-600 font-medium">Loading job details...</p>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   if (!job) {
     return (
-      <div className="flex items-center justify-center h-screen">
-        <div className="text-center bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-          <p className="text-lg font-semibold mb-4 text-gray-900">
-            Job not found
-          </p>
-          <Button
-            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-            asChild>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] flex-col items-center justify-center gap-4">
+          <p className="text-lg font-semibold">Job not found</p>
+          <Button asChild>
             <Link href="/dashboard/admin/jobs">
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Jobs
             </Link>
           </Button>
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Modern Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-20 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="bg-white/60 backdrop-blur-sm hover:bg-white/80"
-              asChild>
-              <Link href="/dashboard/admin/jobs">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Briefcase className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                {job.title}
-              </h1>
-              <p className="text-sm text-gray-600">{job.companyId?.name}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              className="bg-gradient-to-r from-amber-500 to-orange-600 text-white border-0 hover:from-amber-600 hover:to-orange-700 shadow-lg hover:shadow-xl transition-all duration-300"
-              asChild>
-              <Link href={`/dashboard/admin/jobs/${job._id}/edit`}>
-                <Edit className="mr-2 h-4 w-4" />
-                Edit Job
-              </Link>
-            </Button>
-            <Button
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-              asChild>
-              <Link href={`/dashboard/admin/ranking?jobId=${job._id}`}>
-                <Users className="mr-2 h-4 w-4" />
-                View Applications ({realApplicationCount})
-              </Link>
-            </Button>
-            <Button
-              variant="outline"
-              onClick={handleExportJobApplicants}
-              className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300">
-              <Download className="mr-2 h-4 w-4" />
-              Export Applicants
-            </Button>
-          </div>
-        </div>
-      </header>
+    <DashboardShell>
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" size="icon" asChild>
+          <Link href="/dashboard/admin/jobs">
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+        </Button>
+        <DashboardPageHeader
+          title="Job Details"
+          description={`${job.title} — ${job.companyId?.name}`}
+        />
+      </div>
 
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container py-8 space-y-8">
-          {/* Job Overview */}
-          <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+      {/* Action buttons in content area */}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" asChild>
+          <Link href={`/dashboard/admin/jobs/${job._id}/edit`}>
+            <Edit className="mr-2 h-4 w-4" />
+            Edit Job
+          </Link>
+        </Button>
+        <Button asChild>
+          <Link href={`/dashboard/admin/ranking?jobId=${job._id}`}>
+            <Users className="mr-2 h-4 w-4" />
+            View Applications ({realApplicationCount})
+          </Link>
+        </Button>
+        <Button
+          variant="outline"
+          onClick={handleExportJobApplicants}
+          disabled={exporting}>
+          {exporting ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Download className="mr-2 h-4 w-4" />
+          )}
+          {exporting ? 'Exporting…' : 'Export Applicants'}
+        </Button>
+      </div>
+
+      <div className="space-y-6">
+        {/* Job Overview */}
+        <Card className="dashboard-surface border-0 shadow-none">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
@@ -305,7 +303,8 @@ export default function JobDetailsPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge variant={getStatusBadgeVariant(job.status)}>
-                    {job.status.charAt(0).toUpperCase() + job.status.slice(1)}
+                    {(job.status || 'unknown').charAt(0).toUpperCase() +
+                      (job.status || 'unknown').slice(1)}
                   </Badge>
                   {job.isFeatured && (
                     <Badge variant="secondary">Featured</Badge>
@@ -335,7 +334,9 @@ export default function JobDetailsPage() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="text-center p-4 bg-white/40 backdrop-blur-sm rounded-xl border border-white/50 hover:bg-white/60 transition-all duration-300 cursor-pointer group">
+                <Link
+                  href={`/dashboard/admin/ranking?jobId=${job._id}`}
+                  className="text-center p-4 bg-white/40 backdrop-blur-sm rounded-xl border border-white/50 hover:bg-white/60 transition-all duration-300 cursor-pointer group block">
                   <div className="text-2xl font-bold text-blue-600 group-hover:scale-110 transition-transform duration-300">
                     {realApplicationCount}
                   </div>
@@ -343,9 +344,9 @@ export default function JobDetailsPage() {
                     Applications
                   </div>
                   <div className="text-xs text-gray-500 mt-1">
-                    Real-time count
+                    View rankings →
                   </div>
-                </div>
+                </Link>
                 <div className="text-center p-4 bg-white/40 backdrop-blur-sm rounded-xl border border-white/50 hover:bg-white/60 transition-all duration-300 cursor-pointer group">
                   <div className="text-2xl font-bold text-green-600 group-hover:scale-110 transition-transform duration-300">
                     {job.viewCount || 0}
@@ -354,7 +355,7 @@ export default function JobDetailsPage() {
                   <div className="text-xs text-gray-500 mt-1">Total views</div>
                 </div>
                 <div className="text-center p-4 bg-white/40 backdrop-blur-sm rounded-xl border border-white/50 hover:bg-white/60 transition-all duration-300 cursor-pointer group">
-                  <div className="text-2xl font-bold text-purple-600 group-hover:scale-110 transition-transform duration-300">
+                  <div className="text-2xl font-bold text-primary group-hover:scale-110 transition-transform duration-300">
                     {job.positionCount || 1}
                   </div>
                   <div className="text-sm text-gray-600 font-medium">
@@ -372,7 +373,7 @@ export default function JobDetailsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Left Column */}
             <div className="space-y-6">
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+              <Card className="dashboard-surface border-0 shadow-none">
                 <CardHeader>
                   <CardTitle>Job Description</CardTitle>
                 </CardHeader>
@@ -381,7 +382,7 @@ export default function JobDetailsPage() {
                 </CardContent>
               </Card>
 
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+              <Card className="dashboard-surface border-0 shadow-none">
                 <CardHeader>
                   <CardTitle>Responsibilities</CardTitle>
                 </CardHeader>
@@ -390,7 +391,7 @@ export default function JobDetailsPage() {
                 </CardContent>
               </Card>
 
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+              <Card className="dashboard-surface border-0 shadow-none">
                 <CardHeader>
                   <CardTitle>Requirements</CardTitle>
                 </CardHeader>
@@ -399,7 +400,7 @@ export default function JobDetailsPage() {
                 </CardContent>
               </Card>
 
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+              <Card className="dashboard-surface border-0 shadow-none">
                 <CardHeader>
                   <CardTitle>Benefits</CardTitle>
                 </CardHeader>
@@ -411,7 +412,7 @@ export default function JobDetailsPage() {
 
             {/* Right Column */}
             <div className="space-y-6">
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+              <Card className="dashboard-surface border-0 shadow-none">
                 <CardHeader>
                   <CardTitle>Job Details</CardTitle>
                 </CardHeader>
@@ -471,32 +472,38 @@ export default function JobDetailsPage() {
                 </CardContent>
               </Card>
 
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+              <Card className="dashboard-surface border-0 shadow-none">
                 <CardHeader>
                   <CardTitle>Required Skills</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="flex flex-wrap gap-2">
-                    {job.skills.map((skill, index) => (
-                      <Badge
-                        key={index}
-                        variant="outline"
-                        className="bg-white/60 backdrop-blur-sm border-white/50">
-                        {skill}
-                      </Badge>
-                    ))}
+                    {(job.skills || []).length > 0 ? (
+                      (job.skills || []).map((skill, index) => (
+                        <Badge
+                          key={index}
+                          variant="outline"
+                          className="bg-white/60 backdrop-blur-sm border-white/50">
+                          {skill}
+                        </Badge>
+                      ))
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        No skills listed
+                      </p>
+                    )}
                   </div>
                 </CardContent>
               </Card>
 
-              {job.eligibility.length > 0 && (
-                <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
+              {(job.eligibility || []).length > 0 && (
+                <Card className="dashboard-surface border-0 shadow-none">
                   <CardHeader>
                     <CardTitle>Eligibility Requirements</CardTitle>
                   </CardHeader>
                   <CardContent>
                     <ul className="list-disc list-inside space-y-1">
-                      {job.eligibility.map((requirement, index) => (
+                      {(job.eligibility || []).map((requirement, index) => (
                         <li key={index} className="text-sm">
                           {requirement}
                         </li>
@@ -507,8 +514,7 @@ export default function JobDetailsPage() {
               )}
             </div>
           </div>
-        </div>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }

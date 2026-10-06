@@ -213,7 +213,7 @@ export function AIJobRecommendations({
             <h2 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
               AI-Powered Job Recommendations
             </h2>
-            <Sparkles className="h-5 w-5 text-purple-600 animate-pulse" />
+            <Sparkles className="h-5 w-5 text-primary animate-pulse" />
           </div>
           <p className="text-gray-600">
             Personalized job matches based on your skills, experience, and
@@ -334,7 +334,7 @@ export function AIJobRecommendations({
                   <div className="text-gray-500">Posted</div>
                 </div>
                 <div className="text-center p-2 bg-white/40 backdrop-blur-sm rounded-lg border border-white/50">
-                  <PhilippinePeso className="h-3 w-3 mx-auto mb-1 text-purple-600" />
+                  <PhilippinePeso className="h-3 w-3 mx-auto mb-1 text-primary" />
                   <div className="font-semibold text-xs">
                     {job.salaryMin && job.salaryMax
                       ? `${
@@ -348,7 +348,7 @@ export function AIJobRecommendations({
 
               {/* Action Button */}
               <Button
-                className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg group"
+                className="w-full bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg group"
                 asChild>
                 <Link href={`/jobs/${job._id}`}>
                   <span>View Details</span>
@@ -370,7 +370,7 @@ export function AIJobRecommendations({
             Complete your profile to get personalized job recommendations
           </p>
           <Button
-            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
+            className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg"
             asChild>
             <Link href="/dashboard/applicant/profile">Complete Profile</Link>
           </Button>

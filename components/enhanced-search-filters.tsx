@@ -504,7 +504,7 @@ export function EnhancedSearchFilters({
             {/* Employment Type */}
             <FilterSection
               title="Employment Type"
-              icon={<Clock className="h-4 w-4 text-purple-600" />}
+              icon={<Clock className="h-4 w-4 text-primary" />}
               sectionKey="experience"
               defaultExpanded={false}>
               <div className="grid grid-cols-1 gap-2">

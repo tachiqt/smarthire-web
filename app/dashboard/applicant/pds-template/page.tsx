@@ -43,18 +43,18 @@ export default function PdsTemplatePage() {
   };
 
   return (
-    <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50 relative overflow-hidden">
+    <div className="flex flex-col h-screen page-shell relative overflow-hidden">
       {/* Background Blobs */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
+        <div className="absolute top-20 left-10 w-96 h-96 bg-primary/10 rounded-full blur-3xl animate-float"></div>
         <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
+          className="absolute top-40 right-20 w-72 h-72 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '2s' }}></div>
         <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+          className="absolute bottom-20 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '4s' }}></div>
         <div
-          className="absolute bottom-40 right-1/3 w-64 h-64 bg-green-300/15 rounded-full blur-3xl animate-float"
+          className="absolute bottom-40 right-1/3 w-64 h-64 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '1s' }}></div>
       </div>
 
@@ -62,7 +62,7 @@ export default function PdsTemplatePage() {
       <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
         <div className="container flex h-20 items-center justify-between px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] shadow-lg">
               <FileText className="h-6 w-6 text-white" />
             </div>
             <div>
@@ -111,7 +111,7 @@ export default function PdsTemplatePage() {
                     <Badge className="bg-green-600 text-white border-0">
                       Government Required
                     </Badge>
-                    <Badge className="bg-purple-600 text-white border-0">
+                    <Badge className="bg-primary text-white border-0">
                       2 Formats Available
                     </Badge>
                   </div>
@@ -347,7 +347,7 @@ export default function PdsTemplatePage() {
                     </div>
                     <div>
                       <h4 className="font-semibold text-gray-900 mb-1">
-                        Upload to InteliHire
+                        Upload to SmartHire Hub
                       </h4>
                       <p className="text-sm text-gray-600">
                         Go to Documents page and upload your completed PDS PDF
@@ -411,13 +411,13 @@ export default function PdsTemplatePage() {
                   </div>
                 </div>
 
-                <div className="flex items-start gap-3 p-4 bg-purple-50 border border-purple-200 rounded-lg">
-                  <Calendar className="h-5 w-5 text-purple-600 mt-0.5 shrink-0" />
+                <div className="flex items-start gap-3 p-4 bg-secondary border border-border rounded-lg">
+                  <Calendar className="h-5 w-5 text-primary mt-0.5 shrink-0" />
                   <div>
-                    <h4 className="font-semibold text-purple-900 mb-1 text-sm">
+                    <h4 className="font-semibold text-foreground mb-1 text-sm">
                       Update Regularly
                     </h4>
-                    <p className="text-xs text-purple-800">
+                    <p className="text-xs text-foreground">
                       Keep your PDS updated with recent work experience,
                       trainings, and certifications.
                     </p>
@@ -444,7 +444,7 @@ export default function PdsTemplatePage() {
           <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
             <CardHeader>
               <CardTitle className="text-xl font-semibold flex items-center gap-2">
-                <HelpCircle className="h-5 w-5 text-purple-600" />
+                <HelpCircle className="h-5 w-5 text-primary" />
                 Frequently Asked Questions
               </CardTitle>
             </CardHeader>
@@ -469,7 +469,7 @@ export default function PdsTemplatePage() {
                   <p className="text-sm text-gray-600">
                     No. After completing the Excel form, you must{' '}
                     <strong>save or export it as a PDF</strong>
-                    before uploading to InteliHire. This ensures compatibility
+                    before uploading to SmartHire Hub. This ensures compatibility
                     with the application system.
                   </p>
                 </div>
@@ -501,7 +501,7 @@ export default function PdsTemplatePage() {
           </Card>
 
           {/* Next Steps */}
-          <Card className="bg-gradient-to-r from-blue-500 to-blue-600 text-white border-0 shadow-xl">
+          <Card className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white border-0 shadow-xl">
             <CardHeader>
               <CardTitle className="text-xl font-semibold text-white">
                 Ready to Upload?
@@ -517,7 +517,7 @@ export default function PdsTemplatePage() {
                   variant="secondary"
                   className="flex-1 bg-white text-blue-600 hover:bg-blue-50 shadow-lg"
                   asChild>
-                  <Link href="/dashboard/applicant/documents">
+                  <Link href="/dashboard/applicant/profile?manageDocs=1">
                     <Upload className="h-4 w-4 mr-2" />
                     Upload Your PDS
                   </Link>
@@ -526,7 +526,7 @@ export default function PdsTemplatePage() {
                   variant="outline"
                   className="flex-1 bg-white/10 border-white/30 text-white hover:bg-white/20"
                   asChild>
-                  <Link href="/jobs">
+                  <Link href="/dashboard/applicant/jobs">
                     <ExternalLink className="h-4 w-4 mr-2" />
                     Browse Jobs
                   </Link>

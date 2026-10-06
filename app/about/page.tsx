@@ -22,15 +22,15 @@ export default function AboutPage() {
       <MainHeader />
       <main className="flex-1">
         {/* Hero Section */}
-        <section className="relative overflow-hidden bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-800 py-20 md:py-32">
+        <section className="relative overflow-hidden bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] py-20 md:py-32">
           {/* Background Elements */}
           <div className="absolute inset-0 overflow-hidden pointer-events-none">
             <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
             <div
-              className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
+              className="absolute top-40 right-20 w-72 h-72 bg-transparent rounded-full blur-3xl animate-float"
               style={{ animationDelay: '2s' }}></div>
             <div
-              className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+              className="absolute bottom-20 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
               style={{ animationDelay: '4s' }}></div>
           </div>
 
@@ -38,7 +38,7 @@ export default function AboutPage() {
             <div className="mx-auto max-w-3xl text-center text-white">
               <div className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-sm rounded-full px-4 py-2 text-sm font-medium border border-white/20 mb-6">
                 <Sparkles className="h-4 w-4 text-yellow-300" />
-                About InteliHire
+                About SmartHire Hub
               </div>
               <h1 className="text-4xl font-bold tracking-tight sm:text-5xl xl:text-6xl mb-6">
                 Revolutionizing Job Matching with{' '}
@@ -47,7 +47,7 @@ export default function AboutPage() {
                 </span>
               </h1>
               <p className="text-lg md:text-xl text-blue-100 leading-relaxed">
-                InteliHire is an AI-powered job matching platform designed to connect job seekers
+                SmartHire Hub is an AI-powered job matching platform designed to connect job seekers
                 with their ideal opportunities in Sto. Tomas, Batangas. We're transforming the way
                 people find jobs and companies find talent.
               </p>
@@ -78,7 +78,7 @@ export default function AboutPage() {
                 </p>
               </div>
               <div className="space-y-6">
-                <div className="inline-flex items-center gap-2 bg-purple-50 rounded-full px-4 py-2 text-sm font-medium text-purple-700">
+                <div className="inline-flex items-center gap-2 bg-secondary rounded-full px-4 py-2 text-sm font-medium text-primary">
                   <Sparkles className="h-4 w-4" />
                   Our Vision
                 </div>
@@ -107,7 +107,7 @@ export default function AboutPage() {
                 Our Core Values
               </h2>
               <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-                These principles guide everything we do at InteliHire
+                These principles guide everything we do at SmartHire Hub
               </p>
             </div>
             <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-3">
@@ -132,8 +132,8 @@ export default function AboutPage() {
                 </p>
               </div>
               <div className="bg-white p-8 rounded-2xl shadow-lg hover:shadow-xl transition-all duration-300 group">
-                <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center mb-4 group-hover:bg-purple-600 transition-colors duration-300">
-                  <Award className="h-6 w-6 text-purple-600 group-hover:text-white transition-colors duration-300" />
+                <div className="w-12 h-12 bg-secondary rounded-xl flex items-center justify-center mb-4 group-hover:bg-primary transition-colors duration-300">
+                  <Award className="h-6 w-6 text-primary group-hover:text-white transition-colors duration-300" />
                 </div>
                 <h3 className="text-xl font-bold mb-3">Excellence</h3>
                 <p className="text-gray-600">
@@ -183,7 +183,7 @@ export default function AboutPage() {
                 {/* Background Blobs */}
                 <div className="absolute inset-0 overflow-hidden pointer-events-none">
                   <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl"></div>
-                  <div className="absolute bottom-0 left-0 w-64 h-64 bg-purple-300/20 rounded-full blur-3xl"></div>
+                  <div className="absolute bottom-0 left-0 w-64 h-64 bg-transparent rounded-full blur-3xl"></div>
                 </div>
 
                 <div className="relative z-10">
@@ -192,7 +192,7 @@ export default function AboutPage() {
                     <h2 className="text-3xl font-bold">Partnership with PESO</h2>
                   </div>
                   <p className="text-lg text-blue-100 mb-6 leading-relaxed">
-                    InteliHire is proudly operated in partnership with the Public Employment Service
+                    SmartHire Hub is proudly operated in partnership with the Public Employment Service
                     Office (PESO) under the City Government of Sto. Tomas, Batangas. This
                     collaboration ensures that our platform serves the best interests of our local
                     community.
@@ -220,11 +220,11 @@ export default function AboutPage() {
                 Ready to Find Your Dream Job?
               </h2>
               <p className="text-lg text-gray-600 mb-8">
-                Join thousands of job seekers who have found their perfect match with InteliHire's
+                Join thousands of job seekers who have found their perfect match with SmartHire Hub's
                 AI-powered platform.
               </p>
               <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                <Button size="lg" asChild className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
+                <Button size="lg" asChild className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary">
                   <Link href="/jobs">
                     <Briefcase className="mr-2 h-5 w-5" />
                     Browse Jobs

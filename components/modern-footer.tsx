@@ -1,86 +1,99 @@
-import Link from "next/link"
-import { Briefcase, Facebook, Twitter, Instagram, Linkedin, Mail, Phone, MapPin } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import Link from 'next/link';
+import { Mail, MapPin } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { BrandLogo, BrandWordmark, BRAND } from '@/components/brand-logo';
 
 export function ModernFooter() {
   return (
-    <footer className="bg-gray-900 text-gray-300">
-      <div className="container px-4 py-12 md:px-6 md:py-16">
-        <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-4">
-            <Link href="/" className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-white">
-                <Briefcase className="h-5 w-5 text-brand-blue" />
-              </div>
-              <span className="text-xl font-bold text-white">InteliHire</span>
+    <footer className="w-full border-t border-white/10 bg-primary px-3 py-16 text-primary-foreground sm:px-4 md:px-5 lg:px-6 md:py-20">
+      <div className="mx-auto w-full">
+        <div className="mb-16 grid grid-cols-1 gap-12 md:grid-cols-2 lg:grid-cols-4">
+          <div className="flex flex-col gap-6">
+            <Link href="/" className="inline-flex w-fit items-center gap-3">
+              <BrandLogo height={48} className="brightness-0 invert shrink-0" />
+              <BrandWordmark tone="dark" />
             </Link>
-            <p className="text-sm">
-              AI-powered job matching platform for the Public Employment Service Office (PESO) under the City Government
-              of Sto. Tomas.
+            <p className="leading-relaxed text-white/80">
+              Connecting talent with opportunity through smart job matching for
+              public and private employers in Sto. Tomas.
             </p>
-            <div className="flex space-x-4">
-              <Link href="#" className="hover:text-white">
-                <Facebook className="h-5 w-5" />
-                <span className="sr-only">Facebook</span>
+          </div>
+
+          <div>
+            <h4 className="mb-6 text-xs font-bold uppercase tracking-widest text-white">
+              Quick Links
+            </h4>
+            <div className="flex flex-col gap-4">
+              <Link href="/" className="text-white/80 transition-colors hover:text-accent">
+                Home
               </Link>
-              <Link href="#" className="hover:text-white">
-                <Twitter className="h-5 w-5" />
-                <span className="sr-only">Twitter</span>
+              <Link href="/jobs" className="text-white/80 transition-colors hover:text-accent">
+                Jobs
               </Link>
-              <Link href="#" className="hover:text-white">
-                <Instagram className="h-5 w-5" />
-                <span className="sr-only">Instagram</span>
+              <Link
+                href="/companies"
+                className="text-white/80 transition-colors hover:text-accent">
+                Companies
               </Link>
-              <Link href="#" className="hover:text-white">
-                <Linkedin className="h-5 w-5" />
-                <span className="sr-only">LinkedIn</span>
+              <Link href="/login" className="text-white/80 transition-colors hover:text-accent">
+                Sign In
+              </Link>
+              <Link
+                href="/privacy"
+                className="text-white/80 transition-colors hover:text-accent">
+                Privacy Policy
+              </Link>
+              <Link href="/terms" className="text-white/80 transition-colors hover:text-accent">
+                Terms &amp; Conditions
               </Link>
             </div>
           </div>
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-white">Quick Links</h3>
-            <ul className="space-y-2 text-sm">
-              <li>
-                <Link href="/jobs" className="hover:text-white">
-                  Browse Jobs
-                </Link>
-              </li>
-              <li>
-                <Link href="/companies" className="hover:text-white">
-                  Companies
-                </Link>
-              </li>
-              <li>
-                <Link href="/about" className="hover:text-white">
-                  About Us
-                </Link>
-              </li>
-            </ul>
+
+          <div>
+            <h4 className="mb-6 text-xs font-bold uppercase tracking-widest text-white">
+              Contact Info
+            </h4>
+            <div className="flex flex-col gap-6 text-white/80">
+              <div className="flex items-start gap-3">
+                <MapPin className="mt-0.5 h-5 w-5 shrink-0" />
+                <span className="leading-relaxed">
+                  City Hall Compound, Poblacion, City of Sto. Tomas, Batangas
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <Mail className="h-5 w-5 shrink-0" />
+                <span>PESO · Sto. Tomas</span>
+              </div>
+            </div>
           </div>
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-white">About InteliHire</h3>
-            <p className="text-sm">
-              InteliHire is an AI-powered job matching platform designed to connect job seekers with their ideal opportunities in Sto. Tomas, Batangas. Our mission is to make job hunting smarter and more efficient.
+
+          <div>
+            <h4 className="mb-6 text-xs font-bold uppercase tracking-widest text-white">
+              Newsletter
+            </h4>
+            <p className="mb-6 leading-relaxed text-white/80">
+              Stay updated with the latest job openings.
             </p>
-          </div>
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-white">Newsletter</h3>
-            <p className="text-sm">Subscribe to our newsletter for the latest job opportunities</p>
-            <div className="flex flex-col gap-2">
+            <div className="flex">
               <Input
                 type="email"
-                placeholder="Your email address"
-                className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-400"
+                placeholder="Email"
+                className="rounded-l-xl rounded-r-none border-white/20 bg-white/10 text-white placeholder:text-white/50 focus-visible:ring-accent"
               />
-              <Button className="w-full">Subscribe</Button>
+              <Button className="rounded-l-none rounded-r-xl bg-accent px-6 font-bold text-accent-foreground hover:brightness-105">
+                Join
+              </Button>
             </div>
           </div>
         </div>
-        <div className="mt-12 border-t border-gray-800 pt-6 text-center text-sm">
-          <p>© 2025 InteliHire. All rights reserved. A service of the City Government of Sto. Tomas.</p>
+
+        <div className="border-t border-white/10 pt-8 text-center text-sm text-white/60 md:text-left">
+          <p>
+            © {new Date().getFullYear()} {BRAND.name}. All rights reserved.
+          </p>
         </div>
       </div>
     </footer>
-  )
+  );
 }

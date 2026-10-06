@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Card,
@@ -36,14 +36,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogBody,
   DialogTrigger
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import {
   Users,
-  TrendingUp,
-  Award,
   Download,
   RefreshCw,
   Filter,
@@ -62,12 +61,27 @@ import {
   MapPin,
   Target,
   Edit3,
-  Save
+  Save,
+  Loader2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import applicantRankingAPI from '@/lib/api/applicantRankingAPI';
-import { applicationAPI } from '@/lib/api-service';
+import { applicationAPI, jobAPI } from '@/lib/api-service';
+import {
+  partitionRankings,
+  RANKING_MET_THRESHOLD,
+  withDisplayRank,
+  sortJobsByApplicationCount,
+  ensureJobInList,
+  resolveSelectedJobId
+} from '@/lib/ranking-utils';
+import { resolveApplicationTotal } from '@/lib/application-count';
 import { ResumeModal } from '@/components/resume-modal';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 interface ApplicantRanking {
   _id: string;
@@ -150,7 +164,8 @@ interface Job {
 
 interface RankingStats {
   totalRankings: number;
-  averageScore: number;
+  metCount: number;
+  unmetCount: number;
   statusCounts: {
     pending: number;
     shortlisted: number;
@@ -159,9 +174,26 @@ interface RankingStats {
   };
   topPerformers: ApplicantRanking[];
   recentRankings: ApplicantRanking[];
+  jobsWithRankings?: number;
 }
 
-function ApplicantRankingPageContent() {
+export default function ApplicantRankingPage() {
+  return (
+    <Suspense
+      fallback={
+        <DashboardShell>
+          <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            Loading ranking…
+          </div>
+        </DashboardShell>
+      }>
+      <ApplicantRankingContent />
+    </Suspense>
+  );
+}
+
+function ApplicantRankingContent() {
   const searchParams = useSearchParams();
   const jobIdFromUrl = searchParams.get('jobId');
 
@@ -171,19 +203,22 @@ function ApplicantRankingPageContent() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [stats, setStats] = useState<RankingStats | null>(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
-  const [autoRecalculated, setAutoRecalculated] = useState(false);
 
-  // Filters
-  const [selectedJob, setSelectedJob] = useState<string>('');
+  // Filters — seed selection from URL immediately so navigation from job details works
+  const [selectedJob, setSelectedJob] = useState<string>(
+    () => searchParams.get('jobId') || ''
+  );
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('rank');
   const [sortOrder, setSortOrder] = useState<string>('asc');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
-  // Pagination
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  // Pagination — Met / Unmet are paginated separately so Unmet isn't empty on page 1
+  const PAGE_SIZE = 10;
+  const [metPage, setMetPage] = useState(1);
+  const [unmetPage, setUnmetPage] = useState(1);
   const [total, setTotal] = useState(0);
 
   // Modals
@@ -222,14 +257,27 @@ function ApplicantRankingPageContent() {
     loadStats();
   }, []);
 
-  // Load rankings when filters change
+  // Keep selection in sync when arriving with ?jobId=…
+  useEffect(() => {
+    if (!jobIdFromUrl) return;
+    setActiveTab('job-rankings');
+    setSelectedJob(jobIdFromUrl);
+  }, [jobIdFromUrl]);
+
+  // Load rankings when filters change (full list — Met/Unmet paginate client-side)
   useEffect(() => {
     if (activeTab === 'job-rankings' && selectedJob) {
       loadJobRankings();
     } else if (activeTab === 'overall-rankings') {
       loadOverallRankings();
     }
-  }, [activeTab, selectedJob, statusFilter, sortBy, sortOrder, currentPage]);
+  }, [activeTab, selectedJob, statusFilter, sortBy, sortOrder]);
+
+  // Reset section pages when job / filters / search change
+  useEffect(() => {
+    setMetPage(1);
+    setUnmetPage(1);
+  }, [activeTab, selectedJob, statusFilter, sortBy, sortOrder, searchTerm]);
 
   // Recalculate stats whenever rankings change
   useEffect(() => {
@@ -240,17 +288,42 @@ function ApplicantRankingPageContent() {
     try {
       const response = await applicantRankingAPI.getAvailableJobs();
       if (response.success) {
-        setJobs(response.jobs);
+        let nextJobs: Job[] = sortJobsByApplicationCount(response.jobs || []);
+        const urlJobId = jobIdFromUrl || searchParams.get('jobId');
 
-        // If jobId is provided in URL, auto-select that job
+        // Ensure the deep-linked job appears in the dropdown even if missing
         if (
-          jobIdFromUrl &&
-          response.jobs.some((j: Job) => j._id === jobIdFromUrl)
+          urlJobId &&
+          !nextJobs.some((j: Job) => String(j._id) === String(urlJobId))
         ) {
-          setSelectedJob(jobIdFromUrl);
-        } else if (response.jobs.length > 0 && !selectedJob) {
-          setSelectedJob(response.jobs[0]._id);
+          try {
+            const job = await jobAPI.getJobById(urlJobId);
+            if (job?._id) {
+              const countRes = await applicationAPI.getAdminApplications({
+                jobId: urlJobId,
+                page: 1,
+                limit: 1
+              });
+              nextJobs = ensureJobInList(nextJobs, {
+                _id: String(job._id),
+                title: job.title,
+                companyId: job.companyId,
+                categoryId: job.categoryId,
+                postedDate: job.postedDate,
+                expiryDate: job.expiryDate,
+                status: job.status,
+                applicationCount: resolveApplicationTotal(countRes)
+              } as Job);
+            }
+          } catch (err) {
+            console.error('Failed to load deep-linked job:', err);
+          }
         }
+
+        setJobs(nextJobs);
+        setSelectedJob(prev =>
+          resolveSelectedJobId(urlJobId, nextJobs, prev)
+        );
       }
     } catch (error) {
       console.error('Error loading jobs:', error);
@@ -263,9 +336,11 @@ function ApplicantRankingPageContent() {
 
     setLoading(true);
     try {
+      // Load full ranking set so Met and Unmet both appear from "page 1"
+      // (server sort-by-score pagination would leave Unmet empty on early pages)
       const response = await applicantRankingAPI.getJobRankings(selectedJob, {
-        page: currentPage,
-        limit: 10,
+        page: 1,
+        limit: 500,
         status: statusFilter !== 'all' ? statusFilter : undefined,
         sortBy,
         sortOrder
@@ -273,23 +348,7 @@ function ApplicantRankingPageContent() {
 
       if (response.success) {
         setRankings(response.rankings);
-        setTotalPages(response.totalPages);
-        setTotal(response.total);
-
-        // Auto-recalculate if no rankings exist but job came from URL
-        if (
-          response.rankings.length === 0 &&
-          jobIdFromUrl &&
-          !autoRecalculated
-        ) {
-          setAutoRecalculated(true);
-          toast.info(
-            'No rankings found. Calculating rankings automatically...'
-          );
-          setTimeout(() => {
-            handleRecalculateRankings();
-          }, 500);
-        }
+        setTotal(response.total ?? response.rankings.length);
       }
     } catch (error) {
       console.error('Error loading job rankings:', error);
@@ -303,16 +362,15 @@ function ApplicantRankingPageContent() {
     setLoading(true);
     try {
       const response = await applicantRankingAPI.getOverallRankings({
-        page: currentPage,
-        limit: 10,
+        page: 1,
+        limit: 500,
         sortBy,
         sortOrder
       });
 
       if (response.success) {
         setRankings(response.rankings);
-        setTotalPages(response.totalPages);
-        setTotal(response.total);
+        setTotal(response.total ?? response.rankings.length);
       }
     } catch (error) {
       console.error('Error loading overall rankings:', error);
@@ -327,33 +385,45 @@ function ApplicantRankingPageContent() {
       // Calculate stats from current rankings (job-specific)
       if (rankings.length > 0) {
         const totalRankings = rankings.length;
-        const averageScore = rankings.reduce((sum, r) => sum + r.overallScore, 0) / totalRankings;
-        
+        const { met, unmet } = partitionRankings(rankings);
+
         const statusCounts = rankings.reduce((acc, r) => {
-          const status = r.rankingStatus || 'pending';
+          const status = r.rankingStatus || r.status || 'pending';
           acc[status] = (acc[status] || 0) + 1;
           return acc;
         }, {} as Record<string, number>);
 
         setStats({
           totalRankings,
-          averageScore,
+          metCount: met.length,
+          unmetCount: unmet.length,
           statusCounts,
+          topPerformers: [],
+          recentRankings: [],
           jobsWithRankings: selectedJob ? 1 : 0
         });
       } else if (selectedJob) {
-        // If job is selected but no rankings, show zeros
         setStats({
           totalRankings: 0,
-          averageScore: 0,
+          metCount: 0,
+          unmetCount: 0,
           statusCounts: {},
+          topPerformers: [],
+          recentRankings: [],
           jobsWithRankings: 0
         });
       } else {
-        // Load global stats only when no job is selected
         const response = await applicantRankingAPI.getRankingStats();
         if (response.success) {
-          setStats(response.stats);
+          const s = response.stats || {};
+          setStats({
+            totalRankings: s.totalRankings || 0,
+            metCount: s.metCount ?? 0,
+            unmetCount: s.unmetCount ?? 0,
+            statusCounts: s.statusCounts || {},
+            topPerformers: s.topPerformers || [],
+            recentRankings: s.recentRankings || []
+          });
         }
       }
     } catch (error) {
@@ -411,7 +481,9 @@ function ApplicantRankingPageContent() {
   };
 
   const handleExportCSV = async () => {
+    if (exporting) return;
     try {
+      setExporting(true);
       const params: any = {};
 
       // Add jobId for job-specific rankings
@@ -443,6 +515,8 @@ function ApplicantRankingPageContent() {
     } catch (error) {
       console.error('Error exporting CSV:', error);
       toast.error('Failed to export CSV');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -566,16 +640,16 @@ function ApplicantRankingPageContent() {
     setShowStatusModal(true);
   };
 
-  // Auto-fill status notes based on application status
+  // Auto-fill status notes based on application status (included in SmartHire Hub emails)
   const getStatusNoteTemplate = (status: string, applicantName: string) => {
     const templates: Record<string, string> = {
-      applied: `Thank you for your application, ${applicantName}. We have received your application and will review it shortly.`,
-      screening: `Hello ${applicantName}, your application is currently under review. Our team is carefully evaluating your qualifications and experience.`,
-      interview: `Congratulations ${applicantName}! We would like to invite you for an interview. Please check the interview details below and confirm your availability.`,
-      offered: `Great news ${applicantName}! We are pleased to offer you this position. Details of the offer will be sent to your email shortly.`,
-      hired: `Congratulations ${applicantName}! Welcome to our team. We look forward to working with you. HR will contact you regarding onboarding.`,
-      rejected: `Dear ${applicantName}, thank you for your interest in this position. After careful consideration, we have decided to move forward with other candidates. We encourage you to apply for other opportunities.`,
-      withdrawn: `Application withdrawn by ${applicantName}.`
+      applied: `Hello ${applicantName}, thank you for applying through SmartHire Hub (PESO Sto. Tomas). We have successfully received your application and our recruitment team will begin reviewing it soon. You can track your progress anytime in your applicant dashboard.`,
+      screening: `Hello ${applicantName}, thank you for your patience. Your application is now in the screening stage. Our team is carefully reviewing your qualifications, experience, and documents. We will update you as soon as the next step is ready.`,
+      interview: `Congratulations, ${applicantName}! We are delighted to invite you to an interview for this role. Please review the interview schedule and details, then confirm your availability at your earliest convenience. If you have any questions, reply to this message or contact the employer through SmartHire Hub.`,
+      offered: `Wonderful news, ${applicantName}! After careful evaluation, we are pleased to offer you this position. Kindly review the offer details carefully and respond with your decision through SmartHire Hub. We are excited about the possibility of welcoming you to the team.`,
+      hired: `Congratulations, ${applicantName} — welcome aboard! We are thrilled to have you join the team. Our HR or hiring contact will reach out shortly with onboarding steps, required documents, and start-date details. Welcome to SmartHire Hub’s growing network of successful placements.`,
+      rejected: `Dear ${applicantName}, thank you sincerely for your interest and for taking the time to apply through SmartHire Hub. After careful consideration, we have decided to move forward with other candidates for this role. We encourage you to keep your profile updated and apply to other openings that match your skills — we would be glad to see you again.`,
+      withdrawn: `Hello ${applicantName}, your application has been withdrawn as requested. If this was a mistake or you would like to apply again in the future, you are always welcome to browse other opportunities on SmartHire Hub.`
     };
     return templates[status] || '';
   };
@@ -653,12 +727,12 @@ function ApplicantRankingPageContent() {
         throw new Error('Failed to update application status');
       }
 
-      // Map application status to ranking status
+      // Map application status to ranking status (no separate "shortlisted")
       const rankingStatusMap: Record<string, string> = {
         applied: 'pending',
         screening: 'pending',
-        interview: 'shortlisted',
-        offered: 'shortlisted',
+        interview: 'pending',
+        offered: 'pending',
         hired: 'hired',
         rejected: 'rejected',
         withdrawn: 'rejected'
@@ -691,10 +765,12 @@ function ApplicantRankingPageContent() {
     }
   };
 
+  /** Legacy "shortlisted" is treated as pending in the UI */
+  const normalizeRankingStatus = (status: string) =>
+    status === 'shortlisted' ? 'pending' : status;
+
   const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'shortlisted':
-        return 'bg-green-100 text-green-800';
+    switch (normalizeRankingStatus(status)) {
       case 'rejected':
         return 'bg-red-100 text-red-800';
       case 'hired':
@@ -705,9 +781,7 @@ function ApplicantRankingPageContent() {
   };
 
   const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'shortlisted':
-        return <CheckCircle className="h-4 w-4" />;
+    switch (normalizeRankingStatus(status)) {
       case 'rejected':
         return <XCircle className="h-4 w-4" />;
       case 'hired':
@@ -720,186 +794,242 @@ function ApplicantRankingPageContent() {
   const filteredRankings = rankings.filter(ranking => {
     if (!searchTerm) return true;
     const searchLower = searchTerm.toLowerCase();
+    const applicant = ranking.applicantId;
+    const job = ranking.jobId;
     return (
-      ranking.applicantId.firstName.toLowerCase().includes(searchLower) ||
-      ranking.applicantId.lastName.toLowerCase().includes(searchLower) ||
-      ranking.applicantId.email.toLowerCase().includes(searchLower) ||
-      ranking.jobId.title.toLowerCase().includes(searchLower)
+      applicant?.firstName?.toLowerCase().includes(searchLower) ||
+      applicant?.lastName?.toLowerCase().includes(searchLower) ||
+      applicant?.email?.toLowerCase().includes(searchLower) ||
+      job?.title?.toLowerCase().includes(searchLower)
     );
   });
 
-  if (loading) {
-    return (
-      <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        {/* Background Blobs */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '2s' }}></div>
-          <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-            style={{ animationDelay: '4s' }}></div>
-        </div>
-        <div className="flex items-center justify-center h-full relative z-10">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">Loading ranking data...</p>
-          </div>
-        </div>
+  const { met: metRankingsRaw, unmet: unmetRankingsRaw } =
+    partitionRankings(filteredRankings);
+
+  const metRankingsAll = withDisplayRank(
+    [...metRankingsRaw].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999))
+  );
+  const unmetRankingsAll = withDisplayRank(
+    [...unmetRankingsRaw].sort(
+      (a, b) => (b.overallScore ?? 0) - (a.overallScore ?? 0)
+    )
+  );
+
+  const metTotalPages = Math.max(1, Math.ceil(metRankingsAll.length / PAGE_SIZE));
+  const unmetTotalPages = Math.max(
+    1,
+    Math.ceil(unmetRankingsAll.length / PAGE_SIZE)
+  );
+  const safeMetPage = Math.min(metPage, metTotalPages);
+  const safeUnmetPage = Math.min(unmetPage, unmetTotalPages);
+
+  const metRankings = metRankingsAll.slice(
+    (safeMetPage - 1) * PAGE_SIZE,
+    safeMetPage * PAGE_SIZE
+  );
+  const unmetRankings = unmetRankingsAll.slice(
+    (safeUnmetPage - 1) * PAGE_SIZE,
+    safeUnmetPage * PAGE_SIZE
+  );
+
+  const renderSectionPagination = (
+    page: number,
+    totalPagesForSection: number,
+    totalItems: number,
+    onPrev: () => void,
+    onNext: () => void,
+    label: string
+  ) =>
+    totalItems > PAGE_SIZE ? (
+      <div className="flex justify-center items-center gap-2 pt-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onPrev}
+          disabled={page <= 1}>
+          Previous
+        </Button>
+        <span className="text-sm text-muted-foreground">
+          {label} page {page} of {totalPagesForSection} ({totalItems} total)
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onNext}
+          disabled={page >= totalPagesForSection}>
+          Next
+        </Button>
       </div>
-    );
-  }
+    ) : null;
+
+  const renderRankingTable = (
+    list: (ApplicantRanking & { displayRank?: number })[],
+    showJobColumn: boolean
+  ) => (
+    <div className="rounded-md border overflow-hidden">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Rank</TableHead>
+            <TableHead>Applicant</TableHead>
+            {showJobColumn && <TableHead>Job Title</TableHead>}
+            <TableHead>Overall Score</TableHead>
+            <TableHead>Algorithmic</TableHead>
+            <TableHead>AI Score</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {list.map(ranking => (
+            <TableRow key={ranking._id}>
+              <TableCell className="font-medium">
+                <div className="flex items-center gap-2">
+                  <Badge variant="outline">
+                    #{ranking.displayRank ?? ranking.rank ?? 'N/A'}
+                  </Badge>
+                  <span className="text-xs text-gray-500">
+                    {ranking.percentile
+                      ? `${ranking.percentile}th percentile`
+                      : 'N/A'}
+                  </span>
+                </div>
+              </TableCell>
+              <TableCell>
+                <div>
+                  <div className="font-medium">
+                    {ranking.applicantId?.firstName || 'N/A'}{' '}
+                    {ranking.applicantId?.lastName || ''}
+                  </div>
+                  <div className="text-sm text-gray-500">
+                    {ranking.applicantId?.email || 'No email provided'}
+                  </div>
+                </div>
+              </TableCell>
+              {showJobColumn && (
+                <TableCell>{ranking.jobId?.title || 'N/A'}</TableCell>
+              )}
+              <TableCell>
+                <div className="flex items-center gap-2">
+                  <Progress value={ranking.overallScore} className="w-16" />
+                  <span className="text-sm font-medium">
+                    {ranking.overallScore}%
+                  </span>
+                </div>
+              </TableCell>
+              <TableCell>{Number(ranking.algorithmicScore ?? 0)}%</TableCell>
+              <TableCell>{Number(ranking.aiScore ?? 0)}%</TableCell>
+              <TableCell>
+                <Badge className={getStatusColor(ranking.status)}>
+                  <span className="flex items-center gap-1">
+                    {getStatusIcon(ranking.status)}
+                    {normalizeRankingStatus(ranking.status)}
+                  </span>
+                </Badge>
+              </TableCell>
+              <TableCell>
+                <div className="flex gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openDetailsModal(ranking)}>
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      openResumeModal(ranking.applicantId._id)
+                    }>
+                    <FileText className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openStatusModal(ranking)}>
+                    <Edit3 className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openAdjustModal(ranking)}>
+                    <Target className="h-4 w-4" />
+                  </Button>
+                </div>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-20 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Award className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Applicant Ranking
-              </h1>
-              <p className="text-sm text-gray-600">
-                Automatic applicant ranking system with AI-powered scoring
-              </p>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button
-              onClick={handleExportCSV}
-              variant="outline"
-              className="bg-white/60 backdrop-blur-sm border border-white/50 hover:bg-white/80">
-              <Download className="mr-2 h-4 w-4" />
-              Export CSV
-            </Button>
-            {activeTab === 'job-rankings' && selectedJob && (
-              <Button
-                onClick={handleRecalculateRankings}
-                disabled={recalculating}
-                className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
-                <RefreshCw
-                  className={`mr-2 h-4 w-4 ${
-                    recalculating ? 'animate-spin' : ''
-                  }`}
-                />
-                {recalculating ? 'Recalculating...' : 'Recalculate'}
-              </Button>
-            )}
-          </div>
-        </div>
-      </header>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Ranking"
+        description="Automatic applicant ranking with AI-powered scoring"
+      />
 
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container px-6 py-8 space-y-8">
-          {/* Stats Cards */}
-          {stats && (
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium text-gray-700">
-                    Total Rankings
-                  </CardTitle>
-                  <Users className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-bold text-gray-900">
-                    {stats.totalRankings}
-                  </div>
-                  <p className="text-xs text-blue-600">
-                    {selectedJob ? 'For this job' : 'All rankings'}
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium text-gray-700">
-                    Average Score
-                  </CardTitle>
-                  <TrendingUp className="h-5 w-5 text-green-600 group-hover:scale-110 transition-transform" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-bold text-gray-900">
-                    {Math.round(stats.averageScore)}%
-                  </div>
-                  <p className="text-xs text-green-600">
-                    {selectedJob ? 'For this job' : 'Overall average'}
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium text-gray-700">
-                    Shortlisted
-                  </CardTitle>
-                  <Award className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-bold text-gray-900">
-                    {stats.statusCounts.shortlisted || 0}
-                  </div>
-                  <p className="text-xs text-purple-600">
-                    {selectedJob ? 'For this job' : 'Top candidates'}
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium text-gray-700">
-                    Hired
-                  </CardTitle>
-                  <BarChart3 className="h-5 w-5 text-orange-600 group-hover:scale-110 transition-transform" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-bold text-gray-900">
-                    {stats.statusCounts.hired || 0}
-                  </div>
-                  <p className="text-xs text-orange-600">
-                    {selectedJob ? 'For this job' : 'Successfully hired'}
-                  </p>
-                </CardContent>
-              </Card>
-            </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          onClick={handleExportCSV}
+          variant="outline"
+          size="sm"
+          disabled={exporting}>
+          {exporting ? (
+            <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Download className="mr-2 h-4 w-4" />
           )}
+          {exporting ? 'Exporting…' : 'Export CSV'}
+        </Button>
+        {activeTab === 'job-rankings' && selectedJob && (
+          <Button
+            onClick={handleRecalculateRankings}
+            disabled={recalculating}
+            size="sm">
+            <RefreshCw
+              className={`mr-2 h-4 w-4 ${recalculating ? 'animate-spin' : ''}`}
+            />
+            {recalculating ? 'Recalculating...' : 'Recalculate'}
+          </Button>
+        )}
+      </div>
 
-          {/* Ranking Tabs */}
-          <Tabs
-            value={activeTab}
-            onValueChange={setActiveTab}
-            className="space-y-6">
-            <TabsList className="grid w-full grid-cols-2 bg-white/60 backdrop-blur-sm border border-white/50">
-              <TabsTrigger
-                value="job-rankings"
-                className="data-[state=active]:bg-blue-500 data-[state=active]:text-white">
-                Per Job Ranking
-              </TabsTrigger>
-              <TabsTrigger
-                value="overall-rankings"
-                className="data-[state=active]:bg-blue-500 data-[state=active]:text-white">
-                Overall Ranking
-              </TabsTrigger>
-            </TabsList>
+      {stats && (
+        <div className="grid gap-4 md:grid-cols-3">
+          <DashboardStatCard
+            label="Total Rankings"
+            value={stats.totalRankings}
+            icon={Users}
+            hint={selectedJob ? 'For this job' : 'All rankings'}
+          />
+          <DashboardStatCard
+            label={`Met (${RANKING_MET_THRESHOLD}%+)`}
+            value={stats.metCount ?? 0}
+            icon={CheckCircle}
+            hint="Passed the 80% threshold"
+          />
+          <DashboardStatCard
+            label={`Unmet (below ${RANKING_MET_THRESHOLD}%)`}
+            value={stats.unmetCount ?? 0}
+            icon={XCircle}
+            hint="Below the 80% threshold"
+          />
+        </div>
+      )}
 
-            {/* Job Rankings Tab */}
-            <TabsContent value="job-rankings" className="space-y-6">
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Briefcase className="h-5 w-5 text-blue-600" />
-                    Job-Specific Rankings
-                  </CardTitle>
-                  <CardDescription>
-                    Rank applicants within a specific job posting
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="job-rankings">Per Job Ranking</TabsTrigger>
+          <TabsTrigger value="overall-rankings">Overall Ranking</TabsTrigger>
+        </TabsList>
+
+        {/* Job Rankings Tab */}
+        <TabsContent value="job-rankings" className="space-y-4">
+          <div className="dashboard-surface p-4 md:p-5 space-y-4">
                   {/* Filters */}
                   <div className="flex flex-wrap gap-4 items-end">
                     <div className="flex-1 min-w-[200px]">
@@ -931,9 +1061,6 @@ function ApplicantRankingPageContent() {
                         <SelectContent>
                           <SelectItem value="all">All Statuses</SelectItem>
                           <SelectItem value="pending">Pending</SelectItem>
-                          <SelectItem value="shortlisted">
-                            Shortlisted
-                          </SelectItem>
                           <SelectItem value="rejected">Rejected</SelectItem>
                           <SelectItem value="hired">Hired</SelectItem>
                         </SelectContent>
@@ -988,217 +1115,89 @@ function ApplicantRankingPageContent() {
                     </div>
                   </div>
 
-                  {/* Rankings Table */}
-                  {loading ? (
-                    <div className="flex justify-center py-8">
-                      <div className="flex flex-col items-center gap-4 bg-white/60 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-white/50">
-                        <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-                        <p className="text-gray-600 font-medium">
-                          Loading rankings...
-                        </p>
-                      </div>
-                    </div>
-                  ) : filteredRankings.length === 0 ? (
-                    <div className="text-center py-8">
-                      <div className="bg-white/60 backdrop-blur-sm rounded-2xl p-8 shadow-lg border border-white/50">
-                        <Users className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                        <p className="text-gray-500 font-medium mb-2">
-                          No rankings found for the selected criteria
-                        </p>
-                        <p className="text-sm text-gray-400 mb-4">
-                          Rankings are automatically calculated when applicants
-                          submit their applications.
-                        </p>
-                        <p className="text-sm text-gray-400 mb-4">
-                          If you have existing applications, click the
-                          "Recalculate" button to generate rankings.
-                        </p>
-                        {selectedJob && (
-                          <Button
-                            onClick={handleRecalculateRankings}
-                            disabled={recalculating}
-                            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
-                            <RefreshCw
-                              className={`mr-2 h-4 w-4 ${
-                                recalculating ? 'animate-spin' : ''
-                              }`}
-                            />
-                            {recalculating
-                              ? 'Recalculating...'
-                              : 'Calculate Rankings'}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      <div className="bg-white/60 backdrop-blur-sm rounded-2xl shadow-lg border border-white/50 overflow-hidden">
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>Rank</TableHead>
-                              <TableHead>Applicant</TableHead>
-                              <TableHead>Job Title</TableHead>
-                              <TableHead>Overall Score</TableHead>
-                              <TableHead>Algorithmic</TableHead>
-                              <TableHead>AI Score</TableHead>
-                              <TableHead>Status</TableHead>
-                              <TableHead>Actions</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {filteredRankings.map(ranking => (
-                              <TableRow key={ranking._id}>
-                                <TableCell className="font-medium">
-                                  <div className="flex items-center gap-2">
-                                    <Badge variant="outline">
-                                      #{ranking.rank || 'N/A'}
-                                    </Badge>
-                                    <span className="text-xs text-gray-500">
-                                      {ranking.percentile ? `${ranking.percentile}th percentile` : 'N/A'}
-                                    </span>
-                                  </div>
-                                </TableCell>
-                                <TableCell>
-                                  <div>
-                                    <p className="font-medium">
-                                      {ranking.applicantId?.firstName || 'N/A'}{' '}
-                                      {ranking.applicantId?.lastName || ''}
-                                    </p>
-                                    <p className="text-sm text-gray-500">
-                                      {ranking.applicantId?.email || 'No email provided'}
-                                    </p>
-                                  </div>
-                                </TableCell>
-                                <TableCell>
-                                  <p className="font-medium">
-                                    {ranking.jobId?.title || 'N/A'}
-                                  </p>
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex items-center gap-2">
-                                    <Progress
-                                      value={ranking.overallScore}
-                                      className="w-16"
-                                    />
-                                    <span className="text-sm font-medium">
-                                      {ranking.overallScore}%
-                                    </span>
-                                  </div>
-                                </TableCell>
-                                <TableCell>
-                                  <span className="text-sm">
-                                    {ranking.algorithmicScore}%
-                                  </span>
-                                </TableCell>
-                                <TableCell>
-                                  <span className="text-sm">
-                                    {ranking.aiScore}%
-                                  </span>
-                                </TableCell>
-                                <TableCell>
-                                  <Badge
-                                    className={getStatusColor(ranking.status)}>
-                                    <div className="flex items-center gap-1">
-                                      {getStatusIcon(ranking.status)}
-                                      {ranking.status}
-                                    </div>
-                                  </Badge>
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex gap-1">
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => openDetailsModal(ranking)}
-                                      title="View Details">
-                                      <Eye className="h-4 w-4" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() =>
-                                        openResumeModal(ranking.applicantId._id)
-                                      }
-                                      disabled={loadingResume}
-                                      title="View Resume"
-                                      className="bg-blue-50 hover:bg-blue-100 border-blue-200">
-                                      <FileText className="h-4 w-4 text-blue-600" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => openStatusModal(ranking)}
-                                      title="Change Status"
-                                      className="bg-green-50 hover:bg-green-100 border-green-200">
-                                      <Edit3 className="h-4 w-4 text-green-600" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => openAdjustModal(ranking)}
-                                      title="Adjust Ranking">
-                                      <Target className="h-4 w-4" />
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
+          {loading ? (
+            <div className="flex justify-center py-8">
+              <RefreshCw className="h-6 w-6 animate-spin text-primary" />
+            </div>
+          ) : filteredRankings.length === 0 ? (
+            <div className="text-center py-8">
+              <Users className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+              <p className="font-medium mb-2">No rankings found for the selected criteria</p>
+              <p className="text-sm text-muted-foreground mb-4">
+                Rankings are automatically calculated when applicants submit
+                their applications.
+              </p>
+              {selectedJob && (
+                <Button
+                  onClick={handleRecalculateRankings}
+                  disabled={recalculating}>
+                  <RefreshCw
+                    className={`mr-2 h-4 w-4 ${recalculating ? 'animate-spin' : ''}`}
+                  />
+                  {recalculating ? 'Recalculating...' : 'Calculate Rankings'}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-8">
+              <div className="space-y-3">
+                <h3 className="text-base font-semibold flex items-center gap-2">
+                  <CheckCircle className="h-4 w-4 text-emerald-600" />
+                  Met — {RANKING_MET_THRESHOLD}% or higher ({metRankingsAll.length})
+                </h3>
+                {metRankingsAll.length === 0 ? (
+                  <p className="rounded-lg border border-dashed py-6 text-center text-sm text-muted-foreground">
+                    No applicants met the threshold.
+                  </p>
+                ) : (
+                  <>
+                    {renderRankingTable(metRankings, false)}
+                    {renderSectionPagination(
+                      safeMetPage,
+                      metTotalPages,
+                      metRankingsAll.length,
+                      () => setMetPage(p => Math.max(1, p - 1)),
+                      () => setMetPage(p => Math.min(metTotalPages, p + 1)),
+                      'Met'
+                    )}
+                  </>
+                )}
+              </div>
 
-                      {/* Pagination */}
-                      {totalPages > 1 && (
-                        <div className="flex justify-center items-center gap-2 bg-white/60 backdrop-blur-sm rounded-2xl p-4 shadow-lg border border-white/50">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setCurrentPage(prev => Math.max(1, prev - 1))
-                            }
-                            disabled={currentPage === 1}
-                            className="bg-white/80 backdrop-blur-sm border border-white/50">
-                            Previous
-                          </Button>
-                          <span className="text-sm text-gray-600 font-medium">
-                            Page {currentPage} of {totalPages} ({total} total)
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setCurrentPage(prev =>
-                                Math.min(totalPages, prev + 1)
-                              )
-                            }
-                            disabled={currentPage === totalPages}
-                            className="bg-white/80 backdrop-blur-sm border border-white/50">
-                            Next
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </TabsContent>
+              <div className="space-y-3">
+                <h3 className="text-base font-semibold flex items-center gap-2">
+                  <XCircle className="h-4 w-4 text-amber-600" />
+                  Unmet — below {RANKING_MET_THRESHOLD}% ({unmetRankingsAll.length})
+                </h3>
+                {unmetRankingsAll.length === 0 ? (
+                  <p className="rounded-lg border border-dashed py-6 text-center text-sm text-muted-foreground">
+                    No applicants below the threshold.
+                  </p>
+                ) : (
+                  <>
+                    {renderRankingTable(unmetRankings, false)}
+                    {renderSectionPagination(
+                      safeUnmetPage,
+                      unmetTotalPages,
+                      unmetRankingsAll.length,
+                      () => setUnmetPage(p => Math.max(1, p - 1)),
+                      () =>
+                        setUnmetPage(p => Math.min(unmetTotalPages, p + 1)),
+                      'Unmet'
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+          </div>
+        </TabsContent>
 
-            {/* Overall Rankings Tab */}
-            <TabsContent value="overall-rankings" className="space-y-6">
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <BarChart3 className="h-5 w-5 text-blue-600" />
-                    Overall Rankings
-                  </CardTitle>
-                  <CardDescription>
-                    Rank applicants across all job postings
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {/* Filters */}
-                  <div className="flex flex-wrap gap-4 items-end">
+        {/* Overall Rankings Tab */}
+        <TabsContent value="overall-rankings" className="space-y-4">
+          <div className="dashboard-surface p-4 md:p-5 space-y-4">
+            {/* Filters */}
+            <div className="flex flex-wrap gap-4 items-end">
                     <div className="min-w-[150px]">
                       <Label htmlFor="sort-by-overall">Sort By</Label>
                       <Select value={sortBy} onValueChange={setSortBy}>
@@ -1246,181 +1245,79 @@ function ApplicantRankingPageContent() {
                     </div>
                   </div>
 
-                  {/* Overall Rankings Table */}
-                  {loading ? (
-                    <div className="flex justify-center py-8">
-                      <div className="flex flex-col items-center gap-4 bg-white/60 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-white/50">
-                        <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-                        <p className="text-gray-600 font-medium">
-                          Loading rankings...
-                        </p>
-                      </div>
-                    </div>
-                  ) : filteredRankings.length === 0 ? (
-                    <div className="text-center py-8">
-                      <div className="bg-white/60 backdrop-blur-sm rounded-2xl p-8 shadow-lg border border-white/50">
-                        <BarChart3 className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                        <p className="text-gray-500 font-medium mb-2">
-                          No overall rankings found
-                        </p>
-                        <p className="text-sm text-gray-400">
-                          Rankings are automatically calculated when applicants
-                          submit their applications.
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      <div className="bg-white/60 backdrop-blur-sm rounded-2xl shadow-lg border border-white/50 overflow-hidden">
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>Rank</TableHead>
-                              <TableHead>Applicant</TableHead>
-                              <TableHead>Job Title</TableHead>
-                              <TableHead>Overall Score</TableHead>
-                              <TableHead>Algorithmic</TableHead>
-                              <TableHead>AI Score</TableHead>
-                              <TableHead>Status</TableHead>
-                              <TableHead>Actions</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {filteredRankings.map((ranking, index) => (
-                              <TableRow key={ranking._id}>
-                                <TableCell className="font-medium">
-                                  <Badge variant="outline">#{index + 1}</Badge>
-                                </TableCell>
-                                <TableCell>
-                                  <div>
-                                    <p className="font-medium">
-                                      {ranking.applicantId?.firstName}{' '}
-                                      {ranking.applicantId?.lastName}
-                                    </p>
-                                    <p className="text-sm text-gray-500">
-                                      {ranking.applicantId?.email}
-                                    </p>
-                                  </div>
-                                </TableCell>
-                               <TableCell>
-                                <p className="font-medium">
-                                  {ranking.jobId?.title || 'N/A'}
-                                </p>
-                              </TableCell>
-                                <TableCell>
-                                  <div className="flex items-center gap-2">
-                                    <Progress
-                                      value={ranking.overallScore}
-                                      className="w-16"
-                                    />
-                                    <span className="text-sm font-medium">
-                                      {ranking.overallScore}%
-                                    </span>
-                                  </div>
-                                </TableCell>
-                                <TableCell>
-                                  <span className="text-sm">
-                                    {ranking.algorithmicScore}%
-                                  </span>
-                                </TableCell>
-                                <TableCell>
-                                  <span className="text-sm">
-                                    {ranking.aiScore}%
-                                  </span>
-                                </TableCell>
-                                <TableCell>
-                                  <Badge
-                                    className={getStatusColor(ranking.status)}>
-                                    <div className="flex items-center gap-1">
-                                      {getStatusIcon(ranking.status)}
-                                      {ranking.status}
-                                    </div>
-                                  </Badge>
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex gap-1">
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => openDetailsModal(ranking)}
-                                      title="View Details">
-                                      <Eye className="h-4 w-4" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() =>
-                                        openResumeModal(ranking.applicantId._id)
-                                      }
-                                      disabled={loadingResume}
-                                      title="View Resume"
-                                      className="bg-blue-50 hover:bg-blue-100 border-blue-200">
-                                      <FileText className="h-4 w-4 text-blue-600" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => openStatusModal(ranking)}
-                                      title="Change Status"
-                                      className="bg-green-50 hover:bg-green-100 border-green-200">
-                                      <Edit3 className="h-4 w-4 text-green-600" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => openAdjustModal(ranking)}
-                                      title="Adjust Ranking">
-                                      <Target className="h-4 w-4" />
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
+          {loading ? (
+            <div className="flex justify-center py-8">
+              <RefreshCw className="h-6 w-6 animate-spin text-primary" />
+            </div>
+          ) : filteredRankings.length === 0 ? (
+            <div className="text-center py-8">
+              <BarChart3 className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+              <p className="font-medium mb-2">No overall rankings found</p>
+              <p className="text-sm text-muted-foreground">
+                Rankings are automatically calculated when applicants submit
+                their applications.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              <div className="space-y-3">
+                <h3 className="text-base font-semibold flex items-center gap-2">
+                  <CheckCircle className="h-4 w-4 text-emerald-600" />
+                  Met — {RANKING_MET_THRESHOLD}% or higher ({metRankingsAll.length})
+                </h3>
+                {metRankingsAll.length === 0 ? (
+                  <p className="rounded-lg border border-dashed py-6 text-center text-sm text-muted-foreground">
+                    No applicants met the threshold.
+                  </p>
+                ) : (
+                  <>
+                    {renderRankingTable(metRankings, true)}
+                    {renderSectionPagination(
+                      safeMetPage,
+                      metTotalPages,
+                      metRankingsAll.length,
+                      () => setMetPage(p => Math.max(1, p - 1)),
+                      () => setMetPage(p => Math.min(metTotalPages, p + 1)),
+                      'Met'
+                    )}
+                  </>
+                )}
+              </div>
 
-                      {/* Pagination */}
-                      {totalPages > 1 && (
-                        <div className="flex justify-center items-center gap-2 bg-white/60 backdrop-blur-sm rounded-2xl p-4 shadow-lg border border-white/50">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setCurrentPage(prev => Math.max(1, prev - 1))
-                            }
-                            disabled={currentPage === 1}
-                            className="bg-white/80 backdrop-blur-sm border border-white/50">
-                            Previous
-                          </Button>
-                          <span className="text-sm text-gray-600 font-medium">
-                            Page {currentPage} of {totalPages} ({total} total)
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setCurrentPage(prev =>
-                                Math.min(totalPages, prev + 1)
-                              )
-                            }
-                            disabled={currentPage === totalPages}
-                            className="bg-white/80 backdrop-blur-sm border border-white/50">
-                            Next
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </TabsContent>
-          </Tabs>
+              <div className="space-y-3">
+                <h3 className="text-base font-semibold flex items-center gap-2">
+                  <XCircle className="h-4 w-4 text-amber-600" />
+                  Unmet — below {RANKING_MET_THRESHOLD}% ({unmetRankingsAll.length})
+                </h3>
+                {unmetRankingsAll.length === 0 ? (
+                  <p className="rounded-lg border border-dashed py-6 text-center text-sm text-muted-foreground">
+                    No applicants below the threshold.
+                  </p>
+                ) : (
+                  <>
+                    {renderRankingTable(unmetRankings, true)}
+                    {renderSectionPagination(
+                      safeUnmetPage,
+                      unmetTotalPages,
+                      unmetRankingsAll.length,
+                      () => setUnmetPage(p => Math.max(1, p - 1)),
+                      () =>
+                        setUnmetPage(p => Math.min(unmetTotalPages, p + 1)),
+                      'Unmet'
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+          </div>
+        </TabsContent>
+      </Tabs>
 
-          {/* Ranking Details Modal */}
+      {/* Ranking Details Modal */}
           <Dialog open={showDetailsModal} onOpenChange={setShowDetailsModal}>
-            <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
-              <DialogHeader>
+            <DialogContent size="full">
+              <DialogHeader className="shrink-0 border-b px-6 pb-4 pt-6">
                 <DialogTitle>Ranking Details</DialogTitle>
                 <DialogDescription>
                   Detailed analysi for {selectedRanking?.applicantId.firstName}{' '}
@@ -1429,7 +1326,7 @@ function ApplicantRankingPageContent() {
               </DialogHeader>
 
               {selectedRanking && (
-                <div className="space-y-6">
+                <DialogBody className="space-y-6">
                   {/* Applicant Info */}
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -1490,64 +1387,86 @@ function ApplicantRankingPageContent() {
                         <div className="flex justify-between">
                           <span className="text-sm">Overall Score</span>
                           <span className="text-sm font-medium">
-                            {selectedRanking.overallScore}%
+                            {Number(selectedRanking.overallScore ?? 0)}%
                           </span>
                         </div>
-                        <Progress value={selectedRanking.overallScore} />
+                        <Progress
+                          value={Number(selectedRanking.overallScore ?? 0)}
+                        />
                       </div>
                       <div className="space-y-2">
                         <div className="flex justify-between">
                           <span className="text-sm">Algorithmic Score</span>
                           <span className="text-sm font-medium">
-                            {selectedRanking.algorithmicScore}%
+                            {Number(selectedRanking.algorithmicScore ?? 0)}%
                           </span>
                         </div>
-                        <Progress value={selectedRanking.algorithmicScore} />
+                        <Progress
+                          value={Number(selectedRanking.algorithmicScore ?? 0)}
+                        />
                       </div>
                       <div className="space-y-2">
                         <div className="flex justify-between">
                           <span className="text-sm">AI Score</span>
                           <span className="text-sm font-medium">
-                            {selectedRanking.aiScore}%
+                            {Number(selectedRanking.aiScore ?? 0)}%
                           </span>
                         </div>
-                        <Progress value={selectedRanking.aiScore} />
+                        <Progress
+                          value={Number(selectedRanking.aiScore ?? 0)}
+                        />
                       </div>
                       <div className="space-y-2">
                         <div className="flex justify-between">
                           <span className="text-sm">Experience Score</span>
                           <span className="text-sm font-medium">
-                            {selectedRanking.scoringBreakdown.experienceScore}%
+                            {Number(
+                              selectedRanking.scoringBreakdown
+                                ?.experienceScore ?? 0
+                            )}
+                            %
                           </span>
                         </div>
                         <Progress
-                          value={
-                            selectedRanking.scoringBreakdown.experienceScore
-                          }
+                          value={Number(
+                            selectedRanking.scoringBreakdown
+                              ?.experienceScore ?? 0
+                          )}
                         />
                       </div>
                       <div className="space-y-2">
                         <div className="flex justify-between">
                           <span className="text-sm">Skills Score</span>
                           <span className="text-sm font-medium">
-                            {selectedRanking.scoringBreakdown.skillsScore}%
+                            {Number(
+                              selectedRanking.scoringBreakdown?.skillsScore ??
+                                0
+                            )}
+                            %
                           </span>
                         </div>
                         <Progress
-                          value={selectedRanking.scoringBreakdown.skillsScore}
+                          value={Number(
+                            selectedRanking.scoringBreakdown?.skillsScore ?? 0
+                          )}
                         />
                       </div>
                       <div className="space-y-2">
                         <div className="flex justify-between">
                           <span className="text-sm">Education Score</span>
                           <span className="text-sm font-medium">
-                            {selectedRanking.scoringBreakdown.educationScore}%
+                            {Number(
+                              selectedRanking.scoringBreakdown
+                                ?.educationScore ?? 0
+                            )}
+                            %
                           </span>
                         </div>
                         <Progress
-                          value={
-                            selectedRanking.scoringBreakdown.educationScore
-                          }
+                          value={Number(
+                            selectedRanking.scoringBreakdown
+                              ?.educationScore ?? 0
+                          )}
                         />
                       </div>
                     </div>
@@ -1555,7 +1474,6 @@ function ApplicantRankingPageContent() {
 
                   {/* PDS Score Breakdown (NEW) */}
 
-                  {console.log({ selectedRanking })}
                   {selectedRanking.pdsScoreBreakdown && (
                     <div className="border-t pt-6">
                       <div className="flex items-center justify-between mb-4">
@@ -1582,9 +1500,10 @@ function ApplicantRankingPageContent() {
                               Total PDS Score
                             </p>
                             <p className="text-3xl font-bold text-blue-600">
-                              {selectedRanking.pdsScoreBreakdown.totalScore.toFixed(
-                                1
-                              )}
+                              {Number(
+                                selectedRanking.pdsScoreBreakdown.totalScore ??
+                                  0
+                              ).toFixed(1)}
                               <span className="text-lg text-gray-500">
                                 /100
                               </span>
@@ -1593,9 +1512,10 @@ function ApplicantRankingPageContent() {
                           <div className="text-right">
                             <p className="text-sm text-gray-600">Percentage</p>
                             <p className="text-2xl font-bold text-blue-600">
-                              {selectedRanking.pdsScoreBreakdown.percentage.toFixed(
-                                1
-                              )}
+                              {Number(
+                                selectedRanking.pdsScoreBreakdown.percentage ??
+                                  0
+                              ).toFixed(1)}
                               %
                             </p>
                           </div>
@@ -1606,7 +1526,10 @@ function ApplicantRankingPageContent() {
                         {Object.entries(
                           selectedRanking.pdsScoreBreakdown.criteriaScores || {}
                         ).map(([key, criterion]: [string, any]) => {
-                          if (!criterion.enabled) return null;
+                          if (!criterion?.enabled) return null;
+                          const earned = Number(criterion.earnedPoints ?? 0);
+                          const maxPts = Number(criterion.maxPoints ?? 0);
+                          const pct = Number(criterion.percentage ?? 0);
 
                           return (
                             <div
@@ -1616,12 +1539,12 @@ function ApplicantRankingPageContent() {
                                 <div className="flex-1">
                                   <div className="flex items-center gap-2 mb-1">
                                     <h4 className="font-semibold text-sm">
-                                      {criterion.label}
+                                      {criterion.label || key}
                                     </h4>
                                     <Badge
                                       variant="outline"
                                       className="text-xs">
-                                      Weight: {criterion.weight}%
+                                      Weight: {Number(criterion.weight ?? 0)}%
                                     </Badge>
                                   </div>
                                   {criterion.matchedCriteria && (
@@ -1632,25 +1555,59 @@ function ApplicantRankingPageContent() {
                                 </div>
                                 <div className="text-right ml-4">
                                   <p className="text-lg font-bold text-gray-900">
-                                    {criterion.earnedPoints.toFixed(1)}
+                                    {earned.toFixed(1)}
                                     <span className="text-sm text-gray-500">
-                                      /{criterion.maxPoints}
+                                      /{maxPts}
                                     </span>
                                   </p>
                                   <p className="text-xs text-gray-500">
-                                    {criterion.percentage.toFixed(0)}%
+                                    {pct.toFixed(0)}%
                                   </p>
                                 </div>
                               </div>
 
                               <Progress
-                                value={criterion.percentage}
+                                value={pct}
                                 className="h-2 mb-2"
                               />
 
                               {criterion.details && (
                                 <p className="text-xs text-gray-600 mt-2">
                                   {criterion.details}
+                                </p>
+                              )}
+
+                              {(criterion.explanation ||
+                                criterion.aiInsight) && (
+                                <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                                    Why this score
+                                  </p>
+                                  {criterion.explanation && (
+                                    <p className="text-xs leading-relaxed text-gray-700">
+                                      {criterion.explanation}
+                                    </p>
+                                  )}
+                                  {criterion.aiInsight &&
+                                    criterion.aiInsight !==
+                                      criterion.explanation && (
+                                      <p className="text-xs leading-relaxed text-blue-800 mt-2">
+                                        {criterion.aiInsight}
+                                      </p>
+                                    )}
+                                </div>
+                              )}
+
+                              {(criterion.relevantItems?.length ?? 0) > 0 && (
+                                <p className="text-[11px] text-emerald-700 mt-2">
+                                  Counted toward score:{' '}
+                                  {criterion.relevantItems.join(', ')}
+                                </p>
+                              )}
+                              {(criterion.excludedItems?.length ?? 0) > 0 && (
+                                <p className="text-[11px] text-amber-700 mt-1">
+                                  Excluded (not job-related):{' '}
+                                  {criterion.excludedItems.join(', ')}
                                 </p>
                               )}
                             </div>
@@ -1723,7 +1680,7 @@ function ApplicantRankingPageContent() {
                       </p>
                     </div>
                   )}
-                </div>
+                </DialogBody>
               )}
             </DialogContent>
           </Dialog>
@@ -1802,7 +1759,7 @@ function ApplicantRankingPageContent() {
                 <Button
                   onClick={handleAdjustRanking}
                   disabled={adjustingRanking}
-                  className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
+                  className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary">
                   {adjustingRanking ? (
                     <>
                       <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
@@ -1833,8 +1790,8 @@ function ApplicantRankingPageContent() {
 
           {/* Status Update Modal */}
           <Dialog open={showStatusModal} onOpenChange={setShowStatusModal}>
-            <DialogContent className="max-w-2xl">
-              <DialogHeader>
+            <DialogContent size="full">
+              <DialogHeader className="shrink-0 border-b px-6 pb-4 pt-6">
                 <DialogTitle>Update Application Status</DialogTitle>
                 <DialogDescription>
                   Change status for {selectedRanking?.applicantId.firstName}{' '}
@@ -1843,7 +1800,7 @@ function ApplicantRankingPageContent() {
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="space-y-4">
+              <DialogBody className="space-y-4">
                 {/* Application Status */}
                 <div>
                   <Label htmlFor="application-status">Application Status</Label>
@@ -1900,7 +1857,7 @@ function ApplicantRankingPageContent() {
                           selectedRanking?.applicationId.status || ''
                         )}>
                         <div className="flex items-center gap-2">
-                          <div className="h-2 w-2 rounded-full bg-purple-500"></div>
+                          <div className="h-2 w-2 rounded-full bg-secondary0"></div>
                           Interview
                           {isStatusDisabled(
                             'interview',
@@ -2019,8 +1976,8 @@ function ApplicantRankingPageContent() {
 
                 {/* Interview Details (show when status is interview) */}
                 {statusUpdateData.applicationStatus === 'interview' && (
-                  <div className="space-y-3 p-4 bg-purple-50 rounded-lg border border-purple-200">
-                    <h4 className="font-medium text-purple-900">
+                  <div className="space-y-3 p-4 bg-secondary rounded-lg border border-border">
+                    <h4 className="font-medium text-foreground">
                       Interview Details
                     </h4>
 
@@ -2102,9 +2059,9 @@ function ApplicantRankingPageContent() {
                     />
                   </div>
                 )}
-              </div>
+              </DialogBody>
 
-              <DialogFooter>
+              <DialogFooter className="shrink-0 border-t px-6 py-4 sm:justify-end">
                 <Button
                   variant="outline"
                   onClick={() => setShowStatusModal(false)}
@@ -2114,7 +2071,7 @@ function ApplicantRankingPageContent() {
                 <Button
                   onClick={handleStatusUpdate}
                   disabled={updatingStatus}
-                  className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
+                  className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary">
                   {updatingStatus ? (
                     <>
                       <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
@@ -2129,40 +2086,7 @@ function ApplicantRankingPageContent() {
                 </Button>
               </DialogFooter>
             </DialogContent>
-          </Dialog>
-        </div>
-      </main>
-
-      {/* Background Blobs */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-        <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '2s' }}></div>
-        <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '4s' }}></div>
-      </div>
-    </div>
-  );
-}
-
-export default function ApplicantRankingPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-          <div className="flex items-center justify-center h-full">
-            <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-              <RefreshCw className="h-8 w-8 animate-spin text-blue-600" />
-              <p className="text-gray-600 font-medium">
-                Loading ranking data...
-              </p>
-            </div>
-          </div>
-        </div>
-      }>
-      <ApplicantRankingPageContent />
-    </Suspense>
+      </Dialog>
+    </DashboardShell>
   );
 }

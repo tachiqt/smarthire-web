@@ -35,7 +35,7 @@ const criteriaIcons: Record<string, any> = {
 
 const criteriaColors: Record<string, string> = {
   education: 'text-blue-600 bg-blue-50 border-blue-200',
-  experience: 'text-purple-600 bg-purple-50 border-purple-200',
+  experience: 'text-primary bg-secondary border-border',
   training: 'text-green-600 bg-green-50 border-green-200',
   eligibility: 'text-orange-600 bg-orange-50 border-orange-200',
   skills: 'text-pink-600 bg-pink-50 border-pink-200',
@@ -111,7 +111,7 @@ export function PDSScoreDisplay({
         <CardContent>
           <div className="space-y-4">
             {/* Total Score */}
-            <div className="text-center py-6 bg-gradient-to-br from-blue-50 to-purple-50 rounded-lg">
+            <div className="text-center py-6 bg-gradient-to-br from-secondary to-secondary rounded-lg">
               <div className="text-6xl font-bold text-gray-900">
                 {scoreBreakdown.totalScore}
                 <span className="text-3xl text-gray-500">
@@ -219,10 +219,33 @@ export function PDSScoreDisplay({
                           </div>
                         )}
 
-                        {/* Details */}
-                        {criteria.details && (
-                          <div className="text-xs text-gray-600 italic">
-                            {criteria.details}
+                        {/* Details / Explanation */}
+                        {(criteria.explanation || criteria.details) && (
+                          <div className="text-xs">
+                            <div className="font-semibold text-gray-700 mb-1">
+                              Why this score:
+                            </div>
+                            <div className="p-2 bg-white rounded border text-gray-600 leading-relaxed">
+                              {criteria.explanation || criteria.details}
+                            </div>
+                          </div>
+                        )}
+
+                        {criteria.aiInsight &&
+                          criteria.aiInsight !== criteria.explanation && (
+                            <div className="text-xs p-2 bg-blue-50 rounded border border-blue-100 text-blue-900 leading-relaxed">
+                              {criteria.aiInsight}
+                            </div>
+                          )}
+
+                        {(criteria.relevantItems?.length ?? 0) > 0 && (
+                          <div className="text-[11px] text-emerald-700">
+                            Counted: {criteria.relevantItems.join(', ')}
+                          </div>
+                        )}
+                        {(criteria.excludedItems?.length ?? 0) > 0 && (
+                          <div className="text-[11px] text-amber-700">
+                            Excluded: {criteria.excludedItems.join(', ')}
                           </div>
                         )}
                       </CardContent>
@@ -236,7 +259,7 @@ export function PDSScoreDisplay({
       )}
 
       {/* Summary Footer */}
-      <Card className="bg-gradient-to-r from-blue-50 to-purple-50 border-2 border-blue-200">
+      <Card className="bg-gradient-to-r from-secondary to-secondary border-2 border-blue-200">
         <CardContent className="pt-6">
           <div className="text-center space-y-2">
             <div className="text-sm font-semibold text-gray-700">

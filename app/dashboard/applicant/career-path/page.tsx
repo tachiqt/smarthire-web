@@ -19,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Route,
   TrendingUp,
@@ -59,9 +58,24 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { authAPI, careerPathAPI, documentAPI } from '@/lib/api-service';
+import {
+  DashboardShell,
+  DashboardPageHeader
+} from '@/components/dashboard-shell';
+import { getDashboardPath } from '@/lib/auth-routing';
 import { useToast } from '@/components/ui/use-toast';
 import { Loader2 } from 'lucide-react';
 import { toast as sonnerToast } from 'sonner';
+import {
+  useCareerPaths,
+  useRefreshCareerPaths
+} from '@/lib/hooks/use-applicant-queries';
+
+const MONGO_ID = /^[a-f\d]{24}$/i;
+const isDetailNavigable = (id: string) =>
+  MONGO_ID.test(id) &&
+  !id.startsWith('generated_') &&
+  !id.startsWith('basic_');
 
 interface CareerPath {
   _id: string;
@@ -143,15 +157,27 @@ export default function CareerPathPage() {
   const router = useRouter();
   const { toast } = useToast();
   const [user, setUser] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
   const [documents, setDocuments] = useState<any[]>([]);
   const [hasRequiredDocuments, setHasRequiredDocuments] = useState(false);
-  const [careerPaths, setCareerPaths] = useState<CareerPath[]>([]);
-  const [userGoals, setUserGoals] = useState<CareerGoal[]>([]);
-  const [insights, setInsights] = useState<CareerInsight[]>([]);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedLevel, setSelectedLevel] = useState('all');
-  const [activeTab, setActiveTab] = useState('paths');
+  const [refreshing, setRefreshing] = useState(false);
+
+  const { data, isLoading, isFetching, error: queryError } = useCareerPaths(
+    { category: selectedCategory, level: selectedLevel },
+    !!user
+  );
+  const refreshCareerPaths = useRefreshCareerPaths();
+
+  const careerPaths = data?.careerPaths || [];
+  const userGoals = data?.goals || [];
+  const insights = data?.insights || [];
+  const loading = isLoading && !data;
+  const loadError =
+    queryError
+      ? (queryError as any)?.response?.data?.message ||
+        'Failed to load career paths. Please try again later.'
+      : null;
 
   // Check authentication and documents on component mount
   useEffect(() => {
@@ -168,7 +194,7 @@ export default function CareerPathPage() {
           description: 'You do not have permission to access this page',
           variant: 'destructive'
         });
-        router.push('/dashboard');
+        router.push(getDashboardPath('applicant'));
         return;
       }
       setUser(currentUser);
@@ -192,7 +218,7 @@ export default function CareerPathPage() {
             {
               action: {
                 label: 'Upload Documents',
-                onClick: () => router.push('/dashboard/applicant/documents')
+                onClick: () => router.push('/dashboard/applicant/profile?manageDocs=1')
               },
               duration: 10000
             }
@@ -208,287 +234,75 @@ export default function CareerPathPage() {
     checkAuth();
   }, [router, toast]);
 
-  // Load career path data
-  const loadCareerData = async () => {
+  // Force-refresh AI career paths (keeps cached data visible until done)
+  const loadCareerData = async (forceRefresh = false) => {
+    if (!forceRefresh) return;
+    setRefreshing(true);
     try {
-      setLoading(true);
-
-      // Load career paths, goals, and insights
-      const [pathsResponse, goalsResponse, insightsResponse] =
-        await Promise.all([
-          careerPathAPI.getCareerPaths({
-            category: selectedCategory,
-            level: selectedLevel
-          }),
-          careerPathAPI.getUserGoals(),
-          careerPathAPI.getCareerInsights()
-        ]);
-
-      setCareerPaths(pathsResponse.careerPaths || []);
-      setUserGoals(goalsResponse.goals || []);
-      setInsights(insightsResponse.insights || []);
-    } catch (error) {
-      console.error('Error loading career data:', error);
-
-      // Fallback to mock data
-      const mockCareerPaths: CareerPath[] = [
-        {
-          _id: '1',
-          title: 'Software Developer',
-          description:
-            'Build and maintain software applications using various programming languages and frameworks.',
-          category: 'Information Technology',
-          level: 'Entry',
-          estimatedDuration: 12,
-          difficulty: 'Medium',
-          prerequisites: [
-            'Basic programming knowledge',
-            'Problem-solving skills'
-          ],
-          skills: ['JavaScript', 'Python', 'React', 'Node.js', 'Git'],
-          certifications: [
-            'AWS Certified Developer',
-            'Google Cloud Professional'
-          ],
-          averageSalary: { min: 40000, max: 80000, currency: 'PHP' },
-          jobMarketDemand: 'Very High',
-          growthPotential: 25,
-          relatedJobs: [
-            'Frontend Developer',
-            'Backend Developer',
-            'Full Stack Developer'
-          ],
-          milestones: [
-            {
-              _id: 'm1',
-              title: 'Learn Programming Fundamentals',
-              description: 'Master basic programming concepts and syntax',
-              type: 'skill',
-              priority: 'High',
-              estimatedTime: 8,
-              resources: ['Online courses', 'Coding bootcamp'],
-              isCompleted: false
-            },
-            {
-              _id: 'm2',
-              title: 'Build First Project',
-              description: 'Create a complete web application',
-              type: 'experience',
-              priority: 'High',
-              estimatedTime: 4,
-              resources: ['Portfolio project', 'GitHub'],
-              isCompleted: false
-            }
-          ],
-          userProgress: 0,
-          isRecommended: true,
-          matchScore: 95
-        },
-        {
-          _id: '2',
-          title: 'Data Analyst',
-          description:
-            'Analyze data to help organizations make informed business decisions.',
-          category: 'Data Science',
-          level: 'Entry',
-          estimatedDuration: 10,
-          difficulty: 'Medium',
-          prerequisites: ['Statistics knowledge', 'Analytical thinking'],
-          skills: ['Python', 'SQL', 'Excel', 'Tableau', 'Statistics'],
-          certifications: [
-            'Google Data Analytics Certificate',
-            'Microsoft Power BI'
-          ],
-          averageSalary: { min: 35000, max: 65000, currency: 'PHP' },
-          jobMarketDemand: 'High',
-          growthPotential: 20,
-          relatedJobs: [
-            'Business Analyst',
-            'Data Scientist',
-            'Research Analyst'
-          ],
-          milestones: [
-            {
-              _id: 'm3',
-              title: 'Learn SQL and Database Management',
-              description: 'Master database querying and management',
-              type: 'skill',
-              priority: 'High',
-              estimatedTime: 6,
-              resources: ['SQL courses', 'Database tutorials'],
-              isCompleted: false
-            },
-            {
-              _id: 'm4',
-              title: 'Complete Data Analysis Project',
-              description: 'Analyze real-world dataset and present findings',
-              type: 'experience',
-              priority: 'High',
-              estimatedTime: 4,
-              resources: ['Kaggle datasets', 'Portfolio'],
-              isCompleted: false
-            }
-          ],
-          userProgress: 0,
-          isRecommended: true,
-          matchScore: 88
-        },
-        {
-          _id: '3',
-          title: 'Digital Marketing Specialist',
-          description:
-            'Develop and implement digital marketing strategies to promote products and services.',
-          category: 'Marketing',
-          level: 'Entry',
-          estimatedDuration: 8,
-          difficulty: 'Easy',
-          prerequisites: ['Communication skills', 'Creative thinking'],
-          skills: [
-            'Social Media Marketing',
-            'SEO',
-            'Google Ads',
-            'Content Creation'
-          ],
-          certifications: ['Google Ads Certification', 'Facebook Blueprint'],
-          averageSalary: { min: 25000, max: 50000, currency: 'PHP' },
-          jobMarketDemand: 'High',
-          growthPotential: 15,
-          relatedJobs: [
-            'Content Marketing Manager',
-            'SEO Specialist',
-            'Social Media Manager'
-          ],
-          milestones: [
-            {
-              _id: 'm5',
-              title: 'Learn Digital Marketing Fundamentals',
-              description: 'Understand core digital marketing concepts',
-              type: 'skill',
-              priority: 'High',
-              estimatedTime: 4,
-              resources: ['Digital marketing courses', 'Industry blogs'],
-              isCompleted: false
-            },
-            {
-              _id: 'm6',
-              title: 'Run First Marketing Campaign',
-              description: 'Create and execute a digital marketing campaign',
-              type: 'experience',
-              priority: 'High',
-              estimatedTime: 6,
-              resources: ['Campaign tools', 'Analytics platforms'],
-              isCompleted: false
-            }
-          ],
-          userProgress: 0,
-          isRecommended: false,
-          matchScore: 72
-        }
-      ];
-
-      const mockGoals: CareerGoal[] = [
-        {
-          _id: 'g1',
-          title: 'Become a Senior Software Developer',
-          description: 'Advance to senior level within 2 years',
-          targetDate: '2026-01-15',
-          status: 'Planning',
-          progress: 15,
-          milestones: [
-            'Complete advanced courses',
-            'Lead a project',
-            'Mentor junior developers'
-          ],
-          createdAt: '2024-01-15',
-          updatedAt: '2024-01-15'
-        },
-        {
-          _id: 'g2',
-          title: 'Learn Data Science',
-          description: 'Transition to data science role',
-          targetDate: '2025-06-30',
-          status: 'In Progress',
-          progress: 40,
-          milestones: [
-            'Complete Python course',
-            'Build ML models',
-            'Get certification'
-          ],
-          createdAt: '2024-01-10',
-          updatedAt: '2024-01-20'
-        }
-      ];
-
-      const mockInsights: CareerInsight[] = [
-        {
-          type: 'market_trend',
-          title: 'AI Skills in High Demand',
-          description:
-            'Companies are increasingly looking for professionals with AI and machine learning skills.',
-          impact: 'High',
-          actionable: true,
-          recommendation:
-            'Consider learning Python, TensorFlow, or PyTorch to stay competitive.'
-        },
-        {
-          type: 'skill_gap',
-          title: 'Cloud Computing Skills Gap',
-          description:
-            'Your profile shows strong programming skills but limited cloud experience.',
-          impact: 'Medium',
-          actionable: true,
-          recommendation:
-            'Learn AWS, Azure, or Google Cloud to expand your opportunities.'
-        },
-        {
-          type: 'salary_insight',
-          title: 'Software Developer Salary Growth',
-          description:
-            'Software developer salaries have increased by 15% in the past year.',
-          impact: 'High',
-          actionable: false,
-          recommendation:
-            'Market conditions are favorable for software developers.'
-        }
-      ];
-
-      setCareerPaths(mockCareerPaths);
-      setUserGoals(mockGoals);
-      setInsights(mockInsights);
-
+      const result = await refreshCareerPaths({
+        category: selectedCategory,
+        level: selectedLevel
+      });
       toast({
-        title: 'Using Demo Data',
-        description: 'API not available, showing demo career path data',
-        variant: 'default'
+        title: result?.fromCache
+          ? 'Career paths loaded'
+          : 'Career paths refreshed',
+        description: result?.fromCache
+          ? 'Served from cache.'
+          : 'Generated fresh recommendations (uses AI quota).'
+      });
+    } catch (error: any) {
+      console.error('Error refreshing career data:', error);
+      toast({
+        title: 'Unable to refresh career paths',
+        description:
+          error?.response?.data?.message ||
+          'The career path service is unavailable right now.',
+        variant: 'destructive'
       });
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
   };
 
-  useEffect(() => {
-    if (user) {
-      loadCareerData();
-    }
-  }, [user, selectedCategory, selectedLevel]);
+  // Handle starting a career path (persists AI/basic paths on the server)
+  const [startingId, setStartingId] = useState<string | null>(null);
 
-  // Handle starting a career path
-  const handleStartCareerPath = async (careerPathId: string) => {
+  const handleStartCareerPath = async (path: CareerPath) => {
     try {
-      await careerPathAPI.startCareerPath(careerPathId);
+      setStartingId(path._id);
+      const result = await careerPathAPI.startCareerPath(path._id, path);
+      const nextId = result?.careerPathId
+        ? String(result.careerPathId)
+        : null;
       toast({
-        title: 'Career Path Started',
-        description: 'You have successfully started this career path!',
+        title: result?.alreadyStarted
+          ? 'Career Path Opened'
+          : 'Career Path Started',
+        description: result?.alreadyStarted
+          ? 'Opening your saved career path…'
+          : 'Opening your career path details…',
         variant: 'default'
       });
-      loadCareerData(); // Reload data to show updated progress
-    } catch (error) {
+      if (nextId && MONGO_ID.test(nextId)) {
+        // Hard navigate so details always open after Start
+        window.location.assign(
+          `/dashboard/applicant/career-path/${nextId}`
+        );
+        return;
+      }
+      sonnerToast.error('Could not open path details. Please refresh and try again.');
+      await loadCareerData(true);
+    } catch (error: any) {
       console.error('Error starting career path:', error);
       toast({
         title: 'Error',
-        description: 'Failed to start career path',
+        description:
+          error?.response?.data?.message || 'Failed to start career path',
         variant: 'destructive'
       });
+    } finally {
+      setStartingId(null);
     }
   };
 
@@ -501,7 +315,7 @@ export default function CareerPathPage() {
         description: 'Great job! You have completed this milestone.',
         variant: 'default'
       });
-      loadCareerData();
+      await loadCareerData(true);
     } catch (error) {
       console.error('Error completing milestone:', error);
       toast({
@@ -512,18 +326,27 @@ export default function CareerPathPage() {
     }
   };
 
-  // Format salary
-  const formatSalary = (salary: {
-    min: number;
-    max: number;
-    currency: string;
-  }) => {
-    if (!salary || salary.min === undefined || salary.max === undefined) {
-      return 'Salary not specified';
+  // Format salary (supports min/max and AI entry/mid/senior shapes)
+  const formatSalary = (salary: any, level?: string) => {
+    if (!salary) return 'Salary not specified';
+    if (salary.min != null || salary.max != null) {
+      if (!salary.min && !salary.max) return 'Salary not specified';
+      return `₱ ${(salary.min || 0).toLocaleString()} - ${(
+        salary.max || salary.min || 0
+      ).toLocaleString()}`;
     }
-    return `${
-      salary.currency || '₱'
-    } ${salary.min.toLocaleString()} - ${salary.max.toLocaleString()}`;
+    const byLevel: Record<string, number> = {
+      Entry: salary.entry,
+      Mid: salary.mid,
+      Senior: salary.senior,
+      Executive: salary.executive
+    };
+    const center =
+      byLevel[level || 'Mid'] || salary.mid || salary.entry || salary.senior;
+    if (!center) return 'Salary not specified';
+    return `₱ ${Math.round(center * 0.85).toLocaleString()} - ${Math.round(
+      center * 1.25
+    ).toLocaleString()}`;
   };
 
   // Get difficulty color
@@ -576,651 +399,274 @@ export default function CareerPathPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full">
-        <div className="flex items-center justify-center h-full">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">
-              Loading your career path insights...
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-sm text-muted-foreground">
+              Loading your career path insights…
             </p>
           </div>
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Modern Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-20 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Route className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Career Path
-              </h1>
-              <p className="text-sm text-gray-600">
-                Discover and plan your professional journey
-              </p>
-            </div>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Career Path"
+        description="Discover and plan your professional journey."
+      />
+
+      {!hasRequiredDocuments && (
+        <div className="dashboard-surface border-orange-200/80 bg-orange-50/50 p-5">
+          <div className="mb-2 flex items-center gap-2 text-orange-900">
+            <AlertCircle className="h-5 w-5" />
+            <h2 className="font-semibold">Documents required</h2>
           </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300"
-              onClick={loadCareerData}>
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Refresh
+          <p className="mb-4 text-sm leading-relaxed text-orange-900/90">
+            Upload a <strong>PDS</strong> or <strong>Resume/CV</strong> so we
+            can analyze your skills and recommend career paths.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" asChild>
+              <Link href="/dashboard/applicant/profile?manageDocs=1">
+                <Upload className="mr-2 h-4 w-4" />
+                Upload documents
+              </Link>
             </Button>
-            {/* <Button
-              size="sm"
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-              onClick={() => setActiveTab('goals')}>
-              <Plus className="h-4 w-4 mr-2" />
-              Set Goal
-            </Button> */}
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/dashboard/applicant/pds-template">
+                <FileText className="mr-2 h-4 w-4" />
+                Get PDS template
+              </Link>
+            </Button>
           </div>
         </div>
-      </header>
+      )}
 
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container py-8 space-y-8">
-          {/* Document Required Alert */}
-          {!hasRequiredDocuments && (
-            <Card className="bg-orange-50/80 backdrop-blur-xl border border-orange-200/50 shadow-lg">
-              <CardContent className="p-6">
-                <div className="flex items-start gap-4">
-                  <AlertCircle className="h-6 w-6 text-orange-600 mt-0.5 shrink-0" />
-                  <div className="flex-1">
-                    <h3 className="font-semibold text-orange-900 mb-2">
-                      Documents Required for Career Path Predictions
-                    </h3>
-                    <p className="text-sm text-orange-800 leading-relaxed mb-4">
-                      To generate accurate career path recommendations and
-                      predictions, please upload at least one of the following
-                      documents:
-                      <strong> PDS (Personal Data Sheet)</strong> or{' '}
-                      <strong>Resume/CV</strong>. These documents help us
-                      analyze your skills, experience, and education to provide
-                      personalized career guidance.
-                    </p>
-                    <div className="flex flex-wrap gap-3">
-                      <Button
-                        variant="default"
-                        size="sm"
-                        asChild
-                        className="bg-orange-600 hover:bg-orange-700 text-white">
-                        <Link href="/dashboard/applicant/documents">
-                          <Upload className="h-4 w-4 mr-2" />
-                          Upload Documents Now
-                        </Link>
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        asChild
-                        className="bg-white border-orange-300">
-                        <Link href="/dashboard/applicant/pds-template">
-                          <FileText className="h-4 w-4 mr-2" />
-                          Get PDS Template
-                        </Link>
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Career Overview Stats */}
-          {/* <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Active Career Paths
-                </CardTitle>
-                <Route className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {careerPaths.filter(path => path.userProgress > 0).length}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-blue-600">
-                  <TrendingUp className="h-3 w-3" />
-                  In progress
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Career Goals
-                </CardTitle>
-                <Target className="h-5 w-5 text-green-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {userGoals.length}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-green-600">
-                  <CheckCircle className="h-3 w-3" />
-                  {
-                    userGoals.filter(goal => goal.status === 'Completed').length
-                  }{' '}
-                  completed
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Completed Milestones
-                </CardTitle>
-                <Award className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {careerPaths.reduce(
-                    (total, path) =>
-                      total + path.milestones.filter(m => m.isCompleted).length,
-                    0
-                  )}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-purple-600">
-                  <Star className="h-3 w-3" />
-                  Achievements
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Market Insights
-                </CardTitle>
-                <BarChart className="h-5 w-5 text-orange-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {insights.length}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-orange-600">
-                  <Lightbulb className="h-3 w-3" />
-                  Actionable insights
-                </div>
-              </CardContent>
-            </Card>
-          </div> */}
-
-          {/* Main Content Tabs */}
-          <Tabs
-            value={activeTab}
-            onValueChange={setActiveTab}
-            className="space-y-6">
-            <TabsList className="grid w-full grid-cols-1 bg-white/60 backdrop-blur-sm border border-white/50 shadow-lg">
-              {/* <TabsTrigger
-                value="overview"
-                className="data-[state=active]:bg-white/80">
-                Overview
-              </TabsTrigger> */}
-              <TabsTrigger
-                value="paths"
-                className="data-[state=active]:bg-white/80">
-                Career Paths
-              </TabsTrigger>
-              {/* <TabsTrigger
-                value="goals"
-                className="data-[state=active]:bg-white/80">
-                My Goals
-              </TabsTrigger> */}
-              {/* <TabsTrigger
-                value="insights"
-                className="data-[state=active]:bg-white/80">
-                Insights
-              </TabsTrigger> */}
-            </TabsList>
-
-            {/* Career Paths Tab */}
-            <TabsContent value="paths" className="space-y-6">
-              {/* Filters */}
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Briefcase className="h-5 w-5 text-blue-600" />
-                    Filter Career Paths
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex flex-wrap gap-4 items-center rounded-xl bg-white/40 backdrop-blur-sm p-4 border border-white/50 shadow-sm">
-                    <Select
-                      value={selectedCategory}
-                      onValueChange={setSelectedCategory}>
-                      <SelectTrigger className="w-[200px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                        <SelectValue placeholder="Category" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Categories</SelectItem>
-                        <SelectItem value="Information Technology">
-                          IT
-                        </SelectItem>
-                        <SelectItem value="Data Science">
-                          Data Science
-                        </SelectItem>
-                        <SelectItem value="Marketing">Marketing</SelectItem>
-                        <SelectItem value="Finance">Finance</SelectItem>
-                        <SelectItem value="Healthcare">Healthcare</SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    <Select
-                      value={selectedLevel}
-                      onValueChange={setSelectedLevel}>
-                      <SelectTrigger className="w-[150px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                        <SelectValue placeholder="Level" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Levels</SelectItem>
-                        <SelectItem value="Entry">Entry</SelectItem>
-                        <SelectItem value="Mid">Mid</SelectItem>
-                        <SelectItem value="Senior">Senior</SelectItem>
-                        <SelectItem value="Executive">Executive</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Career Paths Grid */}
-              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {careerPaths.map(path => (
-                  <Card
-                    key={path._id}
-                    className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                    <CardHeader>
-                      <div className="flex items-start justify-between mb-2">
-                        <div>
-                          <CardTitle className="text-lg font-semibold text-gray-900">
-                            {path.title}
-                          </CardTitle>
-                          <CardDescription className="text-sm text-gray-600">
-                            {path.category} • {path.level} Level
-                          </CardDescription>
-                        </div>
-                        {path.isRecommended && (
-                          <Badge className="text-xs bg-yellow-100 text-yellow-700 border-yellow-200">
-                            <Star className="h-3 w-3 mr-1" />
-                            Recommended
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-sm text-gray-600 line-clamp-2">
-                        {path.description}
-                      </p>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      {/* Match Score */}
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            className={`text-xs font-semibold ${
-                              path.matchScore >= 80
-                                ? 'text-green-600 bg-green-100'
-                                : path.matchScore >= 60
-                                ? 'text-blue-600 bg-blue-100'
-                                : path.matchScore >= 40
-                                ? 'text-yellow-600 bg-yellow-100'
-                                : 'text-red-600 bg-red-100'
-                            }`}>
-                            {path.matchScore}% Match
-                          </Badge>
-                          {path.aiScore && (
-                            <Badge
-                              variant="outline"
-                              className="text-xs bg-purple-50 text-purple-700 border-purple-200">
-                              <Zap className="h-3 w-3 mr-1" />
-                              AI: {path.aiScore}%
-                            </Badge>
-                          )}
-                        </div>
-                        {path.isRecommended && (
-                          <Badge className="text-xs bg-yellow-100 text-yellow-700 border-yellow-200">
-                            <Star className="h-3 w-3 mr-1" />
-                            Recommended
-                          </Badge>
-                        )}
-                      </div>
-
-                      {/* AI Insights Preview */}
-                      {path.aiInsights && (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <Lightbulb className="h-4 w-4 text-blue-600" />
-                            <span className="text-sm font-medium text-gray-700">
-                              AI Insights
-                            </span>
-                          </div>
-                          <div className="space-y-1">
-                            {path.aiInsights.reasons
-                              .slice(0, 2)
-                              .map((reason, index) => (
-                                <div
-                                  key={index}
-                                  className="flex items-start gap-2 text-xs text-gray-600">
-                                  <CheckCircle className="h-3 w-3 text-green-500 mt-0.5 flex-shrink-0" />
-                                  <span>{reason}</span>
-                                </div>
-                              ))}
-                            {path.aiInsights.skillGaps.length > 0 && (
-                              <div className="text-xs text-orange-600">
-                                <AlertCircle className="h-3 w-3 inline mr-1" />
-                                {path.aiInsights.skillGaps.length} skill gaps
-                                identified
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Key Stats */}
-                      <div className="grid grid-cols-2 gap-3 text-sm">
-                        <div className="flex items-center gap-2">
-                          <Clock className="h-4 w-4 text-gray-500" />
-                          <span className="text-gray-600">
-                            {path.estimatedDuration} months
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <PhilippinePeso className="h-4 w-4 text-gray-500" />
-                          <span className="text-gray-600">
-                            {formatSalary(path.averageSalary)}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <TrendingUp className="h-4 w-4 text-gray-500" />
-                          <span className="text-gray-600">
-                            {path.growthPotential}% growth
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Users className="h-4 w-4 text-gray-500" />
-                          <span className="text-gray-600">
-                            {path.jobMarketDemand} demand
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Difficulty and Skills */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-medium text-gray-700">
-                            Difficulty:
-                          </span>
-                          <Badge
-                            className={`text-xs ${getDifficultyColor(
-                              path.difficulty
-                            )}`}>
-                            {path.difficulty}
-                          </Badge>
-                        </div>
-                        <div>
-                          <span className="text-sm font-medium text-gray-700">
-                            Key Skills:
-                          </span>
-                          <div className="flex flex-wrap gap-1 mt-1">
-                            {path.skills.slice(0, 3).map((skill, index) => (
-                              <Badge
-                                key={index}
-                                variant="secondary"
-                                className="text-xs">
-                                {skill}
-                              </Badge>
-                            ))}
-                            {path.skills.length > 3 && (
-                              <Badge variant="secondary" className="text-xs">
-                                +{path.skills.length - 3} more
-                              </Badge>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Progress Bar */}
-                      {path.userProgress > 0 && (
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="text-gray-600">Your Progress</span>
-                            <span className="font-medium text-gray-900">
-                              {path.userProgress}%
-                            </span>
-                          </div>
-                          <Progress value={path.userProgress} className="h-2" />
-                        </div>
-                      )}
-
-                      {/* Action Buttons */}
-                      <div className="flex gap-2 pt-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80"
-                          asChild>
-                          <Link
-                            href={`/dashboard/applicant/career-path/${path._id}`}>
-                            <Eye className="h-4 w-4 mr-2" />
-                            View Details
-                          </Link>
-                        </Button>
-                        <Button
-                          size="sm"
-                          className="flex-1 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800"
-                          onClick={() => handleStartCareerPath(path._id)}>
-                          <ArrowRight className="h-4 w-4 mr-2" />
-                          {path.userProgress > 0 ? 'Continue' : 'Start'}
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </TabsContent>
-
-            {/* Goals Tab */}
-            <TabsContent value="goals" className="space-y-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                  My Career Goals
-                </h2>
-                <Button
-                  className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-                  onClick={() => {
-                    /* Add goal creation modal */
-                  }}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Goal
-                </Button>
-              </div>
-
-              <div className="grid gap-6 md:grid-cols-2">
-                {userGoals.map(goal => (
-                  <Card
-                    key={goal._id}
-                    className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                    <CardHeader>
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <CardTitle className="text-lg font-semibold text-gray-900">
-                            {goal.title}
-                          </CardTitle>
-                          <CardDescription className="text-sm text-gray-600">
-                            Target:{' '}
-                            {new Date(goal.targetDate).toLocaleDateString()}
-                          </CardDescription>
-                        </div>
-                        <Badge
-                          variant={
-                            goal.status === 'Completed'
-                              ? 'default'
-                              : 'secondary'
-                          }
-                          className="text-xs">
-                          {goal.status}
-                        </Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <p className="text-sm text-gray-600">
-                        {goal.description}
-                      </p>
-
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="text-gray-600">Progress</span>
-                          <span className="font-medium text-gray-900">
-                            {goal.progress}%
-                          </span>
-                        </div>
-                        <Progress value={goal.progress} className="h-2" />
-                      </div>
-
-                      <div>
-                        <span className="text-sm font-medium text-gray-700">
-                          Milestones:
-                        </span>
-                        <ul className="mt-1 space-y-1">
-                          {goal.milestones
-                            .slice(0, 3)
-                            .map((milestone, index) => (
-                              <li
-                                key={index}
-                                className="text-sm text-gray-600 flex items-center gap-2">
-                                <CheckCircle className="h-3 w-3 text-green-500" />
-                                {milestone}
-                              </li>
-                            ))}
-                          {goal.milestones.length > 3 && (
-                            <li className="text-xs text-gray-500">
-                              +{goal.milestones.length - 3} more milestones
-                            </li>
-                          )}
-                        </ul>
-                      </div>
-
-                      <div className="flex gap-2 pt-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
-                          <Edit className="h-4 w-4 mr-2" />
-                          Edit
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </TabsContent>
-
-            {/* Insights Tab */}
-            <TabsContent value="insights" className="space-y-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                  Career Insights
-                </h2>
-                <Button
-                  variant="outline"
-                  className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80"
-                  onClick={loadCareerData}>
-                  <RefreshCw className="h-4 w-4 mr-2" />
-                  Refresh Insights
-                </Button>
-              </div>
-
-              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {insights.map((insight, index) => (
-                  <Card
-                    key={index}
-                    className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-                    <CardHeader>
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={`p-2 rounded-lg ${
-                            insight.impact === 'High'
-                              ? 'bg-red-100 text-red-600'
-                              : insight.impact === 'Medium'
-                              ? 'bg-yellow-100 text-yellow-600'
-                              : 'bg-green-100 text-green-600'
-                          }`}>
-                          {getInsightIcon(insight.type)}
-                        </div>
-                        <div className="flex-1">
-                          <CardTitle className="text-lg font-semibold text-gray-900">
-                            {insight.title}
-                          </CardTitle>
-                          <CardDescription className="text-sm text-gray-600">
-                            {insight.type.replace('_', ' ').toUpperCase()}
-                          </CardDescription>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <p className="text-sm text-gray-600">
-                        {insight.description}
-                      </p>
-
-                      {insight.actionable && (
-                        <div className="p-3 rounded-lg bg-blue-50 border border-blue-200">
-                          <div className="flex items-start gap-2">
-                            <Lightbulb className="h-4 w-4 text-blue-600 mt-0.5" />
-                            <div>
-                              <span className="text-sm font-medium text-blue-900">
-                                Recommendation:
-                              </span>
-                              <p className="text-sm text-blue-700 mt-1">
-                                {insight.recommendation}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-between">
-                        <Badge
-                          variant={
-                            insight.impact === 'High'
-                              ? 'destructive'
-                              : 'secondary'
-                          }
-                          className="text-xs">
-                          {insight.impact} Impact
-                        </Badge>
-                        {insight.actionable && (
-                          <Button
-                            size="sm"
-                            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
-                            Take Action
-                          </Button>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </TabsContent>
-          </Tabs>
+      <div className="dashboard-surface space-y-3 p-4 md:p-5">
+        <div>
+          <h2 className="text-sm font-semibold text-foreground">
+            Filter career paths
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Narrow by category and experience level.
+          </p>
         </div>
-      </main>
-    </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Select
+            value={selectedCategory}
+            onValueChange={setSelectedCategory}>
+            <SelectTrigger className="w-[200px] bg-background">
+              <SelectValue placeholder="Category" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Categories</SelectItem>
+              <SelectItem value="Information Technology">IT</SelectItem>
+              <SelectItem value="Data Science">Data Science</SelectItem>
+              <SelectItem value="Marketing">Marketing</SelectItem>
+              <SelectItem value="Finance">Finance</SelectItem>
+              <SelectItem value="Healthcare">Healthcare</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select value={selectedLevel} onValueChange={setSelectedLevel}>
+            <SelectTrigger className="w-[150px] bg-background">
+              <SelectValue placeholder="Level" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Levels</SelectItem>
+              <SelectItem value="Entry">Entry</SelectItem>
+              <SelectItem value="Mid">Mid</SelectItem>
+              <SelectItem value="Senior">Senior</SelectItem>
+              <SelectItem value="Executive">Executive</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {loadError ? (
+        <div className="dashboard-surface flex flex-col items-center px-6 py-12 text-center">
+          <AlertCircle className="mb-3 h-10 w-10 text-muted-foreground/40" />
+          <p className="text-sm text-muted-foreground">{loadError}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-4"
+            onClick={() => loadCareerData(false)}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Try again
+          </Button>
+        </div>
+      ) : careerPaths.length === 0 ? (
+        <div className="dashboard-surface flex flex-col items-center px-6 py-12 text-center">
+          <Route className="mb-3 h-10 w-10 text-muted-foreground/40" />
+          <p className="font-medium text-foreground">No career paths found</p>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">
+            Upload your PDS or resume for personalized recommendations.
+          </p>
+          <Button asChild size="sm" className="mt-4">
+            <Link href="/dashboard/applicant/profile?manageDocs=1">
+              Upload documents
+            </Link>
+          </Button>
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {careerPaths.map(path => (
+            <article
+              key={path._id}
+              className="dashboard-surface flex flex-col p-4 md:p-5">
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="font-display text-base font-semibold tracking-tight text-foreground">
+                    {path.title}
+                  </h3>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    {path.category} · {path.level} Level
+                  </p>
+                </div>
+                {path.isRecommended ? (
+                  <Badge className="shrink-0 text-xs bg-amber-50 text-amber-800 border-amber-200">
+                    <Star className="mr-1 h-3 w-3" />
+                    Recommended
+                  </Badge>
+                ) : null}
+              </div>
+
+              <p className="mb-3 line-clamp-2 text-sm text-muted-foreground">
+                {path.description}
+              </p>
+
+              <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                <Badge
+                  className={`text-xs font-semibold ${
+                    path.matchScore >= 80
+                      ? 'text-green-600 bg-green-100'
+                      : path.matchScore >= 60
+                        ? 'text-blue-600 bg-blue-100'
+                        : path.matchScore >= 40
+                          ? 'text-yellow-600 bg-yellow-100'
+                          : 'text-red-600 bg-red-100'
+                  }`}>
+                  {path.matchScore}% Match
+                </Badge>
+                {path.aiScore ? (
+                  <Badge
+                    variant="outline"
+                    className="text-xs bg-secondary text-primary border-border">
+                    <Zap className="mr-1 h-3 w-3" />
+                    AI: {path.aiScore}%
+                  </Badge>
+                ) : null}
+                <Badge
+                  className={`text-xs ${getDifficultyColor(path.difficulty)}`}>
+                  {path.difficulty}
+                </Badge>
+              </div>
+
+              {path.aiInsights?.reasons?.length ? (
+                <ul className="mb-3 space-y-1">
+                  {path.aiInsights.reasons.slice(0, 2).map((reason, index) => (
+                    <li
+                      key={index}
+                      className="flex items-start gap-1.5 text-sm text-muted-foreground">
+                      <CheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <span>{reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+
+              <div className="mb-3 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5" />
+                  {path.estimatedDuration || 12} months
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <TrendingUp className="h-3.5 w-3.5" />
+                  {path.growthPotential}% growth
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <PhilippinePeso className="h-3.5 w-3.5" />
+                  {formatSalary(path.averageSalary, path.level)}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5" />
+                  {path.jobMarketDemand} demand
+                </span>
+              </div>
+
+              {path.skills?.length ? (
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {path.skills.slice(0, 3).map((skill, index) => (
+                    <Badge key={index} variant="secondary" className="text-xs">
+                      {skill}
+                    </Badge>
+                  ))}
+                  {path.skills.length > 3 ? (
+                    <Badge variant="secondary" className="text-xs">
+                      +{path.skills.length - 3} more
+                    </Badge>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {path.userProgress > 0 ? (
+                <div className="mb-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">Your progress</span>
+                    <span className="font-medium text-foreground">
+                      {path.userProgress}%
+                    </span>
+                  </div>
+                  <Progress value={path.userProgress} className="h-2" />
+                </div>
+              ) : null}
+
+              <div className="mt-auto flex flex-wrap gap-2 border-t border-border/60 pt-3">
+                {isDetailNavigable(path._id) ? (
+                  <Button variant="outline" size="sm" className="h-9" asChild>
+                    <Link
+                      href={`/dashboard/applicant/career-path/${path._id}`}>
+                      <Eye className="mr-1.5 h-3.5 w-3.5" />
+                      View details
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9"
+                    disabled={startingId === path._id}
+                    onClick={() => handleStartCareerPath(path)}>
+                    {startingId === path._id ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Eye className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Open details
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  className="h-9"
+                  disabled={startingId === path._id}
+                  onClick={() => handleStartCareerPath(path)}>
+                  {startingId === path._id ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ArrowRight className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  {path.userProgress > 0 ? 'Continue' : 'Start'}
+                </Button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </DashboardShell>
   );
 }

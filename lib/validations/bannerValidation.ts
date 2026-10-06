@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidStoredImageUrl } from '@/lib/media-url';
 
 export const bannerFormSchema = z.object({
   title: z
@@ -17,10 +18,7 @@ export const bannerFormSchema = z.object({
     .string()
     .trim()
     .min(1, 'Please upload a banner image')
-    .refine(
-      val => val && (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('/')),
-      'Invalid image URL'
-    ),
+    .refine(isValidStoredImageUrl, 'Invalid image URL'),
 
   linkUrl: z
     .string()
@@ -108,10 +106,7 @@ export const bannerFormSchemaRH = z.object({
     .string()
     .trim()
     .min(1, 'Please upload a banner image')
-    .refine(
-      val => val && (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('/')),
-      'Invalid image URL'
-    ),
+    .refine(isValidStoredImageUrl, 'Invalid image URL'),
 
   linkUrl: z
     .string()

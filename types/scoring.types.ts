@@ -167,6 +167,10 @@ export interface CriteriaScore {
   percentage: number;
   matchedCriteria?: string;
   details?: string;
+  explanation?: string;
+  aiInsight?: string;
+  relevantItems?: string[];
+  excludedItems?: string[];
   enabled: boolean;
 }
 

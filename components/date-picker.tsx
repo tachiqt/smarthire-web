@@ -12,9 +12,10 @@ import {
   PopoverContent,
   PopoverTrigger
 } from '@/components/ui/popover';
+import { parseSafeDate } from '@/lib/safe-date';
 
 interface DatePickerProps {
-  date?: Date;
+  date?: Date | string | null;
   onSelect?: (date: Date | undefined) => void;
   placeholder?: string;
 }
@@ -25,11 +26,11 @@ export function DatePicker({
   placeholder = 'Pick a date'
 }: DatePickerProps) {
   const [selectedDate, setSelectedDate] = React.useState<Date | undefined>(
-    date
+    () => parseSafeDate(date) || undefined
   );
 
   React.useEffect(() => {
-    setSelectedDate(date);
+    setSelectedDate(parseSafeDate(date) || undefined);
   }, [date]);
 
   const handleSelect = (newDate: Date | undefined) => {

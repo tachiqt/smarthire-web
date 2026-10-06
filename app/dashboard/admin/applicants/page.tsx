@@ -1,16 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { getUploadUrl, getDocumentFileUrl } from '@/lib/media-url';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
   Select,
@@ -28,21 +21,17 @@ import {
   TableRow
 } from '@/components/ui/table';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@/components/ui/alert-dialog';
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger
+} from '@/components/ui/collapsible';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  DialogBody
 } from '@/components/ui/dialog';
 import {
   Users,
@@ -57,16 +46,22 @@ import {
   MapPin,
   FileText,
   TrendingUp,
-  TrendingDown,
   CheckCircle,
-  XCircle,
   Clock,
   AlertTriangle,
-  RefreshCw
+  RefreshCw,
+  Loader2,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
-import Link from 'next/link';
 import { useToast } from '@/components/ui/use-toast';
 import { applicationAPI, authAPI } from '@/lib/api-service';
+import { getDashboardPath } from '@/lib/auth-routing';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
 
 interface Applicant {
   _id: string;
@@ -96,6 +91,61 @@ interface Applicant {
   rejectionReason?: string;
 }
 
+interface ApplicantGroup {
+  key: string;
+  applicantId: Applicant['applicantId'];
+  displayName: string;
+  applications: Applicant[];
+}
+
+function getApplicantName(applicant?: Applicant['applicantId'] | null) {
+  if (!applicant) return 'Unknown applicant';
+  const name = `${applicant.firstName || ''} ${applicant.lastName || ''}`.trim();
+  return name || applicant.email || 'Unknown applicant';
+}
+
+function groupApplicationsByApplicant(apps: Applicant[]): ApplicantGroup[] {
+  const groups = new Map<string, ApplicantGroup>();
+
+  for (const app of apps) {
+    const person = app.applicantId;
+    const key =
+      person?._id ||
+      person?.email ||
+      `unknown-${app._id}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.applications.push(app);
+      continue;
+    }
+    groups.set(key, {
+      key,
+      applicantId: person || {
+        _id: key,
+        firstName: 'Unknown',
+        lastName: '',
+        email: ''
+      },
+      displayName: getApplicantName(person),
+      applications: [app]
+    });
+  }
+
+  return Array.from(groups.values())
+    .map(group => ({
+      ...group,
+      applications: [...group.applications].sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+    }))
+    .sort((a, b) =>
+      a.displayName.localeCompare(b.displayName, undefined, {
+        sensitivity: 'base'
+      })
+    );
+}
+
 export default function AdminApplicantsPage() {
   const router = useRouter();
   const { toast } = useToast();
@@ -103,12 +153,14 @@ export default function AdminApplicantsPage() {
   // State
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalApplicants, setTotalApplicants] = useState(0);
   const [pageSize] = useState(10);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
+    {}
+  );
   const [selectedApplicant, setSelectedApplicant] = useState<Applicant | null>(
     null
   );
@@ -125,6 +177,20 @@ export default function AdminApplicantsPage() {
     rejected: 0
   });
 
+  const groupedApplicants = useMemo(
+    () => groupApplicationsByApplicant(applicants),
+    [applicants]
+  );
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(groupedApplicants.length / pageSize) || 1
+  );
+  const pagedGroups = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return groupedApplicants.slice(start, start + pageSize);
+  }, [groupedApplicants, currentPage, pageSize]);
+
   // Check authentication
   useEffect(() => {
     const checkAuth = () => {
@@ -140,7 +206,7 @@ export default function AdminApplicantsPage() {
           description: 'You do not have permission to access this page',
           variant: 'destructive'
         });
-        router.push('/dashboard');
+        router.push(getDashboardPath(user.role));
         return;
       }
     };
@@ -148,13 +214,13 @@ export default function AdminApplicantsPage() {
     checkAuth();
   }, [router, toast]);
 
-  // Load applicants
+  // Load applicants (fetch a wide window so we can group by person)
   const loadApplicants = async () => {
     try {
       setLoading(true);
       const params: any = {
-        page: currentPage,
-        limit: pageSize
+        page: 1,
+        limit: 500
       };
 
       if (searchTerm) {
@@ -166,13 +232,12 @@ export default function AdminApplicantsPage() {
       }
 
       const response = await applicationAPI.getAdminApplications(params);
+      const apps = response.applications || [];
 
-      setApplicants(response.applications || []);
-      setTotalPages(response.totalPages || 1);
-      setTotalApplicants(response.total || 0);
-
-      // Calculate stats
-      calculateStats(response.applications || []);
+      setApplicants(apps);
+      calculateStats(apps);
+      setCurrentPage(1);
+      setExpandedGroups({});
     } catch (error) {
       console.error('Error loading applicants:', error);
       toast({
@@ -191,9 +256,10 @@ export default function AdminApplicantsPage() {
       acc[app.status] = (acc[app.status] || 0) + 1;
       return acc;
     }, {});
+    const uniqueApplicants = groupApplicationsByApplicant(apps).length;
 
     setStats({
-      total: apps.length,
+      total: uniqueApplicants,
       pending: statusCounts['applied'] || 0,
       reviewed: statusCounts['screening'] || 0,
       shortlisted: statusCounts['shortlisted'] || 0,
@@ -209,24 +275,36 @@ export default function AdminApplicantsPage() {
     setIsDetailsModalOpen(true);
   };
 
-  // Get document download URL
-  const getDocumentUrl = (fileUrl: string) => {
-    if (!fileUrl) return '';
-    // If it's already a full URL, return it
-    if (fileUrl.startsWith('http')) return fileUrl;
-    // Otherwise, prepend the API URL
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-    return `${apiUrl}${fileUrl.startsWith('/') ? '' : '/'}${fileUrl}`;
+  // Get document download URL (authenticated file endpoint preferred)
+  const getDocumentUrl = (fileUrl: string, documentId?: string) => {
+    if (documentId) return getDocumentFileUrl(documentId);
+    return getUploadUrl(fileUrl);
   };
 
-  // Load data on mount and when filters change
+  // Load data on mount and when filters change (pagination is client-side after grouping)
   useEffect(() => {
     loadApplicants();
-  }, [currentPage, searchTerm, statusFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchTerm, statusFilter]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const toggleGroup = (key: string) => {
+    setExpandedGroups(prev => ({
+      ...prev,
+      [key]: !prev[key]
+    }));
+  };
 
   // Export all applicants
   const handleExportApplicants = async () => {
+    if (exporting) return;
     try {
+      setExporting(true);
       const params: any = {};
       if (statusFilter !== 'all') params.status = statusFilter;
 
@@ -254,6 +332,8 @@ export default function AdminApplicantsPage() {
         description: 'Failed to export applicants',
         variant: 'destructive'
       });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -265,7 +345,7 @@ export default function AdminApplicantsPage() {
       case 'screening':
         return 'bg-blue-100 text-blue-800 border-blue-200 hover:bg-blue-200';
       case 'interview':
-        return 'bg-purple-100 text-purple-800 border-purple-200 hover:bg-purple-200';
+        return 'bg-secondary text-foreground border-border hover:bg-secondary';
       case 'offered':
         return 'bg-indigo-100 text-indigo-800 border-indigo-200 hover:bg-indigo-200';
       case 'hired':
@@ -289,372 +369,312 @@ export default function AdminApplicantsPage() {
   };
 
   return (
-    <div className="flex flex-col h-full min-w-0">
-      {/* Modern Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-20 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Users className="h-6 w-6 text-white" />
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Applicants"
+        description="Manage and oversee all job applicants"
+      />
+
+      {/* Stats */}
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <DashboardStatCard
+          label="Total Applicants"
+          value={stats.total}
+          icon={Users}
+          hint="Unique applicants"
+        />
+        <DashboardStatCard
+          label="Pending Review"
+          value={stats.pending}
+          icon={Clock}
+          hint="Awaiting review"
+        />
+        <DashboardStatCard
+          label="Shortlisted"
+          value={stats.shortlisted}
+          icon={TrendingUp}
+          hint="Top candidates"
+        />
+        <DashboardStatCard
+          label="Accepted"
+          value={stats.accepted}
+          icon={CheckCircle}
+          hint="Successful hires"
+        />
+      </div>
+
+      <div className="dashboard-surface p-4 md:p-5">
+        {/* Toolbar */}
+        <div className="flex flex-col gap-4 mb-4">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="flex items-center w-full max-w-sm rounded-md border bg-background px-3 focus-within:ring-2 focus-within:ring-ring">
+              <Search className="h-4 w-4 text-muted-foreground mr-2" />
+              <input
+                type="search"
+                placeholder="Search applicants..."
+                className="flex-1 bg-transparent border-none outline-none py-2 placeholder-muted-foreground text-sm"
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+              />
             </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Applicants
-              </h1>
-              <p className="text-sm text-gray-600">
-                Manage and oversee all job applicants
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={loadApplicants}
+                disabled={loading}>
+                <RefreshCw
+                  className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+                />
+                Refresh
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExportApplicants}
+                disabled={exporting}>
+                {exporting ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="mr-2 h-4 w-4" />
+                )}
+                {exporting ? 'Exporting…' : 'Export'}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 items-center rounded-md bg-muted/50 p-3 border">
+            <Filter className="h-4 w-4 text-muted-foreground" />
+            <span className="text-sm font-medium">Filters:</span>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="applied">Applied</SelectItem>
+                <SelectItem value="screening">Screening</SelectItem>
+                <SelectItem value="interview">Interview</SelectItem>
+                <SelectItem value="offered">Offered</SelectItem>
+                <SelectItem value="hired">Hired</SelectItem>
+                <SelectItem value="rejected">Rejected</SelectItem>
+                <SelectItem value="withdrawn">Withdrawn</SelectItem>
+              </SelectContent>
+            </Select>
+            {(searchTerm || statusFilter !== 'all') && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSearchTerm('');
+                  setStatusFilter('all');
+                }}>
+                Clear Filters
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Applicants grouped by person (alphabetical) */}
+        <div className="rounded-md border overflow-hidden">
+          {loading ? (
+            <div className="flex items-center justify-center py-12">
+              <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+            </div>
+          ) : groupedApplicants.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-12 text-center">
+              <AlertTriangle className="h-12 w-12 text-muted-foreground mb-4" />
+              <p className="text-lg font-medium">No applicants found</p>
+              <p className="text-sm text-muted-foreground mt-1">
+                {searchTerm || statusFilter !== 'all'
+                  ? 'Try adjusting your filters'
+                  : 'No applicants have applied yet'}
               </p>
             </div>
-          </div>
-          <Button
-            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-            onClick={loadApplicants}
-            disabled={loading}>
-            <RefreshCw
-              className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`}
-            />
-            Refresh
-          </Button>
-        </div>
-      </header>
+          ) : (
+            <>
+              <div className="divide-y">
+                {pagedGroups.map(group => {
+                  const isOpen = Boolean(expandedGroups[group.key]);
+                  const initials = `${group.applicantId?.firstName?.[0] || ''}${
+                    group.applicantId?.lastName?.[0] || ''
+                  }`.trim() || '?';
 
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container py-8 space-y-8">
-          {/* Stats Cards */}
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/95 backdrop-blur-sm border border-gray-200 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  Total Applicants
-                </CardTitle>
-                <Users className="h-4 w-4 text-blue-600" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold text-blue-600">
-                  {totalApplicants}
-                </div>
-                <p className="text-xs text-gray-600 mt-1">All applications</p>
-              </CardContent>
-            </Card>
+                  return (
+                    <Collapsible
+                      key={group.key}
+                      open={isOpen}
+                      onOpenChange={() => toggleGroup(group.key)}>
+                      <CollapsibleTrigger asChild>
+                        <button
+                          type="button"
+                          className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/40 transition-colors">
+                          {isOpen ? (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          )}
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground font-semibold text-sm">
+                            {initials}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium truncate">
+                              {group.displayName}
+                            </div>
+                          </div>
+                          <Badge variant="secondary" className="shrink-0">
+                            {group.applications.length} application
+                            {group.applications.length === 1 ? '' : 's'}
+                          </Badge>
+                        </button>
+                      </CollapsibleTrigger>
 
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/95 backdrop-blur-sm border border-gray-200 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  Pending Review
-                </CardTitle>
-                <Clock className="h-4 w-4 text-yellow-600" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold text-yellow-600">
-                  {stats.pending}
-                </div>
-                <p className="text-xs text-gray-600 mt-1">Awaiting review</p>
-              </CardContent>
-            </Card>
+                      <CollapsibleContent>
+                        <div className="border-t bg-muted/20">
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead>Company / Job Position</TableHead>
+                                <TableHead>Contact</TableHead>
+                                <TableHead>Applied Date</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead className="text-right">
+                                  Actions
+                                </TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {group.applications.map(application => (
+                                <TableRow key={application._id}>
+                                  <TableCell>
+                                    <div className="flex flex-col">
+                                      <div className="font-medium">
+                                        {application.jobId?.title ||
+                                          'Untitled job'}
+                                      </div>
+                                      {application.jobId?.companyId?.name && (
+                                        <div className="text-sm text-muted-foreground flex items-center gap-1">
+                                          <Briefcase className="h-3 w-3" />
+                                          {application.jobId.companyId.name}
+                                        </div>
+                                      )}
+                                      {application.jobId?.location && (
+                                        <div className="text-sm text-muted-foreground flex items-center gap-1">
+                                          <MapPin className="h-3 w-3" />
+                                          {application.jobId.location}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </TableCell>
+                                  <TableCell>
+                                    <div className="flex flex-col gap-1 text-sm">
+                                      <div className="flex items-center gap-1 text-muted-foreground">
+                                        <Mail className="h-3 w-3" />
+                                        {group.applicantId?.email ||
+                                          'No email provided'}
+                                      </div>
+                                      {group.applicantId?.phoneNumber && (
+                                        <div className="flex items-center gap-1 text-muted-foreground">
+                                          <Phone className="h-3 w-3" />
+                                          {group.applicantId.phoneNumber}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </TableCell>
+                                  <TableCell>
+                                    <div className="flex items-center gap-1 text-sm text-muted-foreground">
+                                      <Calendar className="h-3 w-3" />
+                                      {formatDate(application.createdAt)}
+                                    </div>
+                                  </TableCell>
+                                  <TableCell>
+                                    <Badge
+                                      variant="outline"
+                                      className={`${getStatusBadgeStyle(
+                                        application.status
+                                      )} capitalize font-medium px-3 py-1`}>
+                                      {application.status.replace('_', ' ')}
+                                    </Badge>
+                                  </TableCell>
+                                  <TableCell className="text-right">
+                                    <div className="flex items-center justify-end gap-2">
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() =>
+                                          handleViewDetails(application)
+                                        }>
+                                        <Eye className="h-4 w-4" />
+                                      </Button>
+                                      {application.resumeId && (
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          asChild>
+                                          <a
+                                            href={getDocumentUrl(
+                                              application.resumeId.fileUrl,
+                                              application.resumeId._id
+                                            )}
+                                            target="_blank"
+                                            rel="noopener noreferrer">
+                                            <FileText className="h-4 w-4" />
+                                          </a>
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
+                  );
+                })}
+              </div>
 
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/95 backdrop-blur-sm border border-gray-200 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  Shortlisted
-                </CardTitle>
-                <TrendingUp className="h-4 w-4 text-purple-600" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold text-purple-600">
-                  {stats.shortlisted}
-                </div>
-                <p className="text-xs text-gray-600 mt-1">Top candidates</p>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/95 backdrop-blur-sm border border-gray-200 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Accepted</CardTitle>
-                <CheckCircle className="h-4 w-4 text-green-600" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold text-green-600">
-                  {stats.accepted}
-                </div>
-                <p className="text-xs text-gray-600 mt-1">Successful hires</p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Main Content */}
-          <Card className="group hover:shadow-xl transition-all duration-300 bg-white/95 backdrop-blur-sm border border-gray-200 shadow-lg hover:-translate-y-1">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Users className="h-5 w-5 text-blue-600" />
-                Manage Applicants
-              </CardTitle>
-              <CardDescription>
-                View and manage all job applicants.{' '}
-                <span className="font-semibold text-blue-600">
-                  Total: {totalApplicants} applicants
-                </span>
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {/* Filters */}
-              <div className="flex flex-col gap-4 mb-8">
-                {/* Search and Export */}
-                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                  <div className="flex items-center w-full max-w-sm rounded-xl border border-white/50 bg-white/60 backdrop-blur-sm shadow-sm focus-within:ring-2 focus-within:ring-blue-500 transition-all duration-300 px-3">
-                    <Search className="h-4 w-4 text-gray-500 mr-2" />
-                    <input
-                      type="search"
-                      placeholder="Search applicants..."
-                      className="flex-1 bg-transparent border-none outline-none py-2 placeholder-gray-500"
-                      value={searchTerm}
-                      onChange={e => setSearchTerm(e.target.value)}
-                    />
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between border-t px-4 py-3">
+                  <div className="text-sm text-muted-foreground">
+                    Showing {(currentPage - 1) * pageSize + 1}–
+                    {Math.min(
+                      currentPage * pageSize,
+                      groupedApplicants.length
+                    )}{' '}
+                    of {groupedApplicants.length} applicants (A–Z)
                   </div>
-
-                  <div className="flex items-center gap-2">
+                  <div className="flex gap-2">
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={handleExportApplicants}
-                      className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300">
-                      <Download className="mr-2 h-4 w-4" />
-                      Export Applicants
+                      onClick={() =>
+                        setCurrentPage(prev => Math.max(1, prev - 1))
+                      }
+                      disabled={currentPage === 1}>
+                      Previous
                     </Button>
-                  </div>
-                </div>
-
-                {/* Filter Controls */}
-                <div className="flex flex-wrap gap-4 items-center rounded-xl bg-gray-50 p-4 border border-gray-200 shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <Filter className="h-4 w-4 text-blue-600" />
-                    <span className="text-sm font-medium text-gray-700">
-                      Filters:
-                    </span>
-                  </div>
-
-                  <Select value={statusFilter} onValueChange={setStatusFilter}>
-                    <SelectTrigger className="w-[180px] bg-white border-gray-300 hover:bg-gray-50 transition-all duration-300">
-                      <SelectValue placeholder="Status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Status</SelectItem>
-                      <SelectItem value="applied">Applied</SelectItem>
-                      <SelectItem value="screening">Screening</SelectItem>
-                      <SelectItem value="interview">Interview</SelectItem>
-                      <SelectItem value="offered">Offered</SelectItem>
-                      <SelectItem value="hired">Hired</SelectItem>
-                      <SelectItem value="rejected">Rejected</SelectItem>
-                      <SelectItem value="withdrawn">Withdrawn</SelectItem>
-                    </SelectContent>
-                  </Select>
-
-                  {(searchTerm || statusFilter !== 'all') && (
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
-                      onClick={() => {
-                        setSearchTerm('');
-                        setStatusFilter('all');
-                      }}
-                      className="text-gray-600 hover:text-gray-900">
-                      Clear Filters
+                      onClick={() =>
+                        setCurrentPage(prev => Math.min(totalPages, prev + 1))
+                      }
+                      disabled={currentPage === totalPages}>
+                      Next
                     </Button>
-                  )}
+                  </div>
                 </div>
-              </div>
-
-              {/* Applicants Table */}
-              <div className="bg-white/95 backdrop-blur-sm rounded-2xl shadow-lg border border-gray-200 overflow-hidden">
-                {loading ? (
-                  <div className="flex items-center justify-center py-12">
-                    <RefreshCw className="h-8 w-8 animate-spin text-purple-600" />
-                  </div>
-                ) : applicants.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-12 text-center">
-                    <AlertTriangle className="h-12 w-12 text-gray-400 mb-4" />
-                    <p className="text-lg font-medium text-gray-900">
-                      No applicants found
-                    </p>
-                    <p className="text-sm text-gray-600 mt-1">
-                      {searchTerm || statusFilter !== 'all'
-                        ? 'Try adjusting your filters'
-                        : 'No applicants have applied yet'}
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <Table>
-                      <TableHeader>
-                        <TableRow className="bg-gray-50/50 hover:bg-gray-50">
-                          <TableHead className="font-semibold text-gray-700">
-                            Applicant
-                          </TableHead>
-                          <TableHead className="font-semibold text-gray-700">
-                            Job Position
-                          </TableHead>
-                          <TableHead className="font-semibold text-gray-700">
-                            Contact
-                          </TableHead>
-                          <TableHead className="font-semibold text-gray-700">
-                            Applied Date
-                          </TableHead>
-                          <TableHead className="font-semibold text-gray-700">
-                            Status
-                          </TableHead>
-                          <TableHead className="font-semibold text-gray-700 text-right">
-                            Actions
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-
-                        {
-                          console.log({applicants})
-                        }
-                        {applicants.map(applicant => (
-                          <TableRow
-                            key={applicant._id}
-                            className="group hover:bg-blue-50/50 transition-colors duration-200">
-                            <TableCell>
-                              <div className="flex items-center gap-3">
-                                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-blue-600 text-white font-semibold shadow-md">
-                                  {applicant.applicantId ? (
-                                    <>{applicant.applicantId.firstName?.[0] || ''}{applicant.applicantId.lastName?.[0] || ''}</>
-                                  ) : (
-                                    <span>?</span>
-                                  )}
-                                </div>
-                                <div>
-                                  <div className="font-medium text-gray-900">
-                                    {applicant.applicantId?.firstName}{' '}{applicant.applicantId?.lastName}
-                                  </div>
-                                  <div className="text-sm text-gray-600 flex items-center gap-1">
-                                    <Mail className="h-3 w-3" />
-                                    {applicant.applicantId?.email || 'No email provided'}
-                                  </div>
-                                </div>
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex flex-col">
-                                <div className="font-medium text-gray-900">
-                                  {applicant.jobId.title}
-                                </div>
-                                {applicant.jobId.companyId && (
-                                  <div className="text-sm text-gray-600 flex items-center gap-1">
-                                    <Briefcase className="h-3 w-3" />
-                                    {applicant.jobId.companyId.name}
-                                  </div>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex flex-col gap-1 text-sm">
-                                {applicant.applicantId?.phoneNumber && (
-                                  <div className="flex items-center gap-1 text-gray-600">
-                                    <Phone className="h-3 w-3" />
-                                    {applicant.applicantId?.phoneNumber}
-                                  </div>
-                                )}
-                                {applicant.jobId?.location && (
-                                  <div className="flex items-center gap-1 text-gray-600">
-                                    <MapPin className="h-3 w-3" />
-                                    {applicant.jobId.location}
-                                  </div>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex items-center gap-1 text-sm text-gray-600">
-                                <Calendar className="h-3 w-3" />
-                                {formatDate(applicant.createdAt)}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <Badge
-                                variant="outline"
-                                className={`${getStatusBadgeStyle(
-                                  applicant.status
-                                )} capitalize font-medium px-3 py-1 transition-colors duration-200`}>
-                                {applicant.status.replace('_', ' ')}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex items-center justify-end gap-2">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => handleViewDetails(applicant)}
-                                  className="hover:bg-blue-100 hover:text-blue-700 transition-colors">
-                                  <Eye className="h-4 w-4" />
-                                </Button>
-                                {applicant.resumeId && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="hover:bg-green-100 hover:text-green-700 transition-colors"
-                                    asChild>
-                                    <a
-                                      href={getDocumentUrl(
-                                        applicant.resumeId.fileUrl
-                                      )}
-                                      target="_blank"
-                                      rel="noopener noreferrer">
-                                      <FileText className="h-4 w-4" />
-                                    </a>
-                                  </Button>
-                                )}
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-
-                    {/* Pagination */}
-                    {totalPages > 1 && (
-                      <div className="flex items-center justify-between border-t border-gray-200 bg-gray-50/50 px-6 py-4">
-                        <div className="text-sm text-gray-600">
-                          Page {currentPage} of {totalPages}
-                        </div>
-                        <div className="flex gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setCurrentPage(prev => Math.max(1, prev - 1))
-                            }
-                            disabled={currentPage === 1}
-                            className="bg-white hover:bg-gray-50">
-                            Previous
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setCurrentPage(prev =>
-                                Math.min(totalPages, prev + 1)
-                              )
-                            }
-                            disabled={currentPage === totalPages}
-                            className="bg-white hover:bg-gray-50">
-                            Next
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </CardContent>
-          </Card>
+              )}
+            </>
+          )}
         </div>
-      </main>
+      </div>
 
-      {/* Applicant Details Modal */}
       <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent size="full">
+          <DialogHeader className="shrink-0 border-b px-6 pb-4 pt-6">
             <DialogTitle className="text-2xl font-bold">
               Applicant Details
             </DialogTitle>
@@ -663,7 +683,7 @@ export default function AdminApplicantsPage() {
             </DialogDescription>
           </DialogHeader>
           {selectedApplicant && (
-            <div className="space-y-6 py-4">
+            <DialogBody className="space-y-6">
               {/* Personal Information */}
               <div className="space-y-3">
                 <h3 className="text-lg font-semibold text-gray-900 border-b pb-2">
@@ -795,7 +815,8 @@ export default function AdminApplicantsPage() {
                       className="bg-blue-50 hover:bg-blue-100">
                       <a
                         href={getDocumentUrl(
-                          selectedApplicant.resumeId.fileUrl
+                          selectedApplicant.resumeId.fileUrl,
+                          selectedApplicant.resumeId._id
                         )}
                         target="_blank"
                         rel="noopener noreferrer">
@@ -810,7 +831,10 @@ export default function AdminApplicantsPage() {
                       asChild
                       className="bg-green-50 hover:bg-green-100">
                       <a
-                        href={getDocumentUrl(selectedApplicant.pdsId.fileUrl)}
+                        href={getDocumentUrl(
+                          selectedApplicant.pdsId.fileUrl,
+                          selectedApplicant.pdsId._id
+                        )}
                         target="_blank"
                         rel="noopener noreferrer">
                         <FileText className="h-4 w-4 mr-2" />
@@ -874,10 +898,10 @@ export default function AdminApplicantsPage() {
                   </div>
                 </div>
               )}
-            </div>
+            </DialogBody>
           )}
         </DialogContent>
       </Dialog>
-    </div>
+    </DashboardShell>
   );
 }

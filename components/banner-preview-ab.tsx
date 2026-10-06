@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { getUploadUrl } from '@/lib/media-url';
 import {
   Eye,
   Play,
@@ -95,12 +96,12 @@ export function BannerPreview({
   const PreviewContent = () => (
     <div className="relative group">
       <div
-        className={`relative overflow-hidden bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 hover:shadow-lg transition-all duration-300 cursor-pointer ${getPositionStyles()}`}
+        className={`relative overflow-hidden bg-gradient-to-r from-secondary to-secondary border border-blue-200 hover:shadow-lg transition-all duration-300 cursor-pointer ${getPositionStyles()}`}
         style={getPreviewDimensions()}>
         {/* Banner Image */}
         <div className="relative h-full w-full">
           <img
-            src={banner.imageUrl}
+            src={getUploadUrl(banner.imageUrl)}
             alt={banner.title}
             className="w-full h-full object-cover"
             onError={e => {
@@ -181,10 +182,10 @@ export function BannerPreview({
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
           <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
           <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
+            className="absolute top-40 right-20 w-72 h-72 bg-transparent rounded-full blur-3xl animate-float"
             style={{ animationDelay: '2s' }}></div>
           <div
-            className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+            className="absolute bottom-20 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
             style={{ animationDelay: '4s' }}></div>
         </div>
         <div className="bg-white/90 backdrop-blur-xl rounded-2xl shadow-2xl border border-white/50 max-w-5xl w-full max-h-[90vh] overflow-hidden relative z-10">
@@ -228,7 +229,7 @@ export function BannerPreview({
                   onClick={() => setPreviewMode('desktop')}
                   className={
                     previewMode === 'desktop'
-                      ? 'bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg'
+                      ? 'bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg'
                       : 'bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80'
                   }>
                   <Maximize2 className="h-4 w-4 mr-2" />
@@ -240,7 +241,7 @@ export function BannerPreview({
                   onClick={() => setPreviewMode('tablet')}
                   className={
                     previewMode === 'tablet'
-                      ? 'bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg'
+                      ? 'bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg'
                       : 'bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80'
                   }>
                   <Minimize2 className="h-4 w-4 mr-2" />
@@ -252,7 +253,7 @@ export function BannerPreview({
                   onClick={() => setPreviewMode('mobile')}
                   className={
                     previewMode === 'mobile'
-                      ? 'bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg'
+                      ? 'bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg'
                       : 'bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80'
                   }>
                   <Minimize2 className="h-4 w-4 mr-2" />
@@ -314,7 +315,7 @@ export function BannerPreview({
                       <Label className="text-sm font-medium text-gray-700">
                         Target Audience
                       </Label>
-                      <Badge className="bg-purple-100 text-purple-700 text-xs">
+                      <Badge className="bg-secondary text-primary text-xs">
                         {banner.targetAudience}
                       </Badge>
                     </div>
@@ -367,8 +368,8 @@ export function BannerPreview({
                         </div>
                         <div className="text-sm text-gray-600">Clicks</div>
                       </div>
-                      <div className="text-center p-4 bg-purple-50/50 rounded-lg">
-                        <div className="text-2xl font-bold text-purple-600">
+                      <div className="text-center p-4 bg-secondary/50 rounded-lg">
+                        <div className="text-2xl font-bold text-primary">
                           {banner.impressions}
                         </div>
                         <div className="text-sm text-gray-600">Impressions</div>
@@ -507,7 +508,7 @@ export function ABTestManager({
     <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
       <CardHeader>
         <CardTitle className="text-lg font-semibold flex items-center gap-2">
-          <Zap className="h-5 w-5 text-purple-600" />
+          <Zap className="h-5 w-5 text-primary" />
           A/B Testing
         </CardTitle>
         <CardDescription>
@@ -623,7 +624,7 @@ export function ABTestManager({
                     onClick={() => toggleBannerSelection(banner._id)}>
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 overflow-hidden">
                       <img
-                        src={banner.imageUrl}
+                        src={getUploadUrl(banner.imageUrl)}
                         alt={banner.title}
                         className="w-full h-full object-cover"
                       />
@@ -653,7 +654,7 @@ export function ABTestManager({
             <Button
               onClick={startABTest}
               disabled={selectedBanners.length < 2}
-              className="w-full bg-gradient-to-r from-purple-600 to-purple-700 hover:from-purple-700 hover:to-purple-800 shadow-lg">
+              className="w-full bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
               <Zap className="h-4 w-4 mr-2" />
               Start A/B Test
             </Button>

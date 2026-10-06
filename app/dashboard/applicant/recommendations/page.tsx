@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Card,
@@ -50,10 +50,27 @@ import {
   PhilippinePeso
 } from 'lucide-react';
 import Link from 'next/link';
-import { jobAPI, authAPI, documentAPI } from '@/lib/api-service';
+import { jobAPI, authAPI, documentAPI, applicationAPI } from '@/lib/api-service';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
+import { getDashboardPath, withReturnTo } from '@/lib/auth-routing';
 import { useToast } from '@/components/ui/use-toast';
 import { Loader2 } from 'lucide-react';
 import { toast as sonnerToast } from 'sonner';
+import {
+  useJobRecommendations,
+  useRefreshJobRecommendations
+} from '@/lib/hooks/use-applicant-queries';
+import {
+  hasPdsDocument,
+  hasResumeDocument,
+  isGovernmentJob as checkGovernmentJob,
+  isPdsDocument,
+  isResumeDocument
+} from '@/lib/document-utils';
 
 interface JobRecommendation {
   _id: string;
@@ -105,30 +122,38 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 export default function JobRecommendationsPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const [recommendations, setRecommendations] = useState<JobRecommendation[]>(
-    []
-  );
-  const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<any>(null);
   const [appliedJobs, setAppliedJobs] = useState<Set<string>>(new Set());
   const [userDocuments, setUserDocuments] = useState<any[]>([]);
   const [hasRequiredDocuments, setHasRequiredDocuments] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const autoRefreshedRef = useRef(false);
   const [filters, setFilters] = useState<RecommendationFilters>({
-    minMatchScore: 70,
+    minMatchScore: 50,
     location: 'all',
     employmentType: 'all',
     salaryRange: 'all',
     category: 'all'
   });
 
-  // Check authentication on component mount
+  const { data: recResponse, isLoading, isFetching } = useJobRecommendations(
+    filters,
+    !!user
+  );
+  const refreshRecommendations = useRefreshJobRecommendations();
+
+  const recommendations: JobRecommendation[] =
+    recResponse?.recommendations || [];
+  const fromCache = !!recResponse?.fromCache;
+  const matchingMethod = recResponse?.matchingMethod || null;
+  const loading = isLoading && !recResponse;
+
   useEffect(() => {
     const checkAuth = async () => {
       if (!authAPI.isAuthenticated()) {
         router.push('/login');
         return;
       }
-
       const currentUser = authAPI.getCurrentUser();
       if (currentUser && currentUser.role !== 'applicant') {
         toast({
@@ -136,249 +161,126 @@ export default function JobRecommendationsPage() {
           description: 'You do not have permission to access this page',
           variant: 'destructive'
         });
-        router.push('/dashboard');
+        router.push(getDashboardPath('applicant'));
         return;
       }
       setUser(currentUser);
-
-      // Check for uploaded documents
       try {
         const docs = await documentAPI.getMyDocuments();
-        setUserDocuments(docs || []);
-
-        const hasPDS = (docs || []).some((doc: any) => doc.type === 'pds');
-        const hasResume = (docs || []).some(
-          (doc: any) => doc.type === 'resume'
+        const docsList = Array.isArray(docs) ? docs : [];
+        setUserDocuments(docsList);
+        setHasRequiredDocuments(
+          hasPdsDocument(docsList) || hasResumeDocument(docsList)
         );
-        const hasRequired = hasPDS || hasResume;
-
-        setHasRequiredDocuments(hasRequired);
-
-        if (!hasRequired) {
-          sonnerToast.error(
-            'Job recommendations require your PDS or Resume data.',
-            {
-              action: {
-                label: 'Upload Documents',
-                onClick: () => router.push('/dashboard/applicant/documents')
-              },
-              duration: 10000
-            }
-          );
-        }
       } catch (error) {
         console.error('Error loading documents:', error);
         setUserDocuments([]);
         setHasRequiredDocuments(false);
       }
     };
-
     checkAuth();
   }, [router, toast]);
 
-  // Check which jobs user has already applied to
   const checkAppliedJobs = async () => {
-    if (!authAPI.isAuthenticated()) return;
-
     try {
-      const currentUser = authAPI.getCurrentUser();
-      if (!currentUser?.id) return;
-
-      const response = await fetch(
-        `${API_URL}/applications?applicantId=${currentUser.id}`,
-        {
-          headers: { Authorization: `Bearer ${authAPI.getToken()}` }
-        }
-      );
-
-      const data = await response.json();
-      if (data.applications) {
-        const jobIds = new Set(
-          data.applications.map((app: any) => app.jobId._id || app.jobId)
+      const data = await applicationAPI.getMyApplications();
+      if (data?.applications) {
+        setAppliedJobs(
+          new Set(
+            data.applications.map((app: any) => app.jobId._id || app.jobId)
+          )
         );
-        setAppliedJobs(jobIds);
       }
     } catch (error) {
       console.error('Error checking applied jobs:', error);
     }
   };
 
-  // Load job recommendations
-  const loadRecommendations = async () => {
+  const loadRecommendations = async (
+    forceRefresh = false,
+    silent = false
+  ) => {
+    if (!forceRefresh) return;
+    setRefreshing(true);
     try {
-      setLoading(true);
-
-      const params = {
-        minMatchScore: filters.minMatchScore,
-        location: filters.location !== 'all' ? filters.location : undefined,
-        employmentType:
-          filters.employmentType !== 'all' ? filters.employmentType : undefined,
-        category: filters.category !== 'all' ? filters.category : undefined,
-        salaryRange:
-          filters.salaryRange !== 'all' ? filters.salaryRange : undefined
-      };
-
-      const response = await jobAPI.getJobRecommendations(params);
-      setRecommendations(response.recommendations || []);
-
-      // Check applied jobs after loading recommendations
+      const response = await refreshRecommendations(filters);
+      if (!silent) {
+        sonnerToast.success(
+          response?.userProfile?.hasResume
+            ? 'Recommendations refreshed from your resume (AI)'
+            : 'Recommendations refreshed (regenerated with AI matching)'
+        );
+      }
       await checkAppliedJobs();
     } catch (error) {
-      console.error('Error loading recommendations:', error);
-
-      // Fallback to mock data if API fails
-      const mockRecommendations: JobRecommendation[] = [
-        {
-          _id: '1',
-          title: 'Senior Software Developer',
-          companyId: {
-            _id: 'comp1',
-            name: 'TechCorp Philippines',
-            logo: '/logos/techcorp.png'
-          },
-          categoryId: {
-            _id: 'cat1',
-            name: 'Information Technology'
-          },
-          location: 'Manila, Philippines',
-          employmentType: 'Full-time',
-          salary: {
-            min: 80000,
-            max: 120000,
-            currency: 'PHP'
-          },
-          postedDate: '2024-01-15',
-          expiryDate: '2024-02-15',
-          applicationCount: 45,
-          viewCount: 234,
-          isFeatured: true,
-          isUrgent: false,
-          matchScore: 95,
-          matchReasons: [
-            'Strong match in React and Node.js experience',
-            "Bachelor's degree in Computer Science matches requirement",
-            '5+ years experience aligns with senior role'
-          ],
-          skillsMatch: ['React', 'Node.js', 'TypeScript', 'MongoDB'],
-          experienceMatch: ['5+ years software development'],
-          educationMatch: ["Bachelor's in Computer Science"],
-          eligibilityMatch: ['Professional License (Optional)']
-        },
-        {
-          _id: '2',
-          title: 'Data Analyst',
-          companyId: {
-            _id: 'comp2',
-            name: 'Data Insights Inc',
-            logo: '/logos/data-insights.png'
-          },
-          categoryId: {
-            _id: 'cat2',
-            name: 'Data Science'
-          },
-          location: 'Cebu, Philippines',
-          employmentType: 'Full-time',
-          salary: {
-            min: 50000,
-            max: 75000,
-            currency: 'PHP'
-          },
-          postedDate: '2024-01-12',
-          expiryDate: '2024-02-12',
-          applicationCount: 23,
-          viewCount: 156,
-          isFeatured: false,
-          isUrgent: true,
-          matchScore: 88,
-          matchReasons: [
-            'Python and SQL skills match requirements',
-            'Statistics background aligns with role',
-            '2+ years data analysis experience'
-          ],
-          skillsMatch: ['Python', 'SQL', 'Excel', 'Tableau'],
-          experienceMatch: ['2+ years data analysis'],
-          educationMatch: ["Bachelor's in Statistics"],
-          eligibilityMatch: []
-        },
-        {
-          _id: '3',
-          title: 'Marketing Specialist',
-          companyId: {
-            _id: 'comp3',
-            name: 'Creative Agency Co',
-            logo: '/logos/creative-agency.png'
-          },
-          categoryId: {
-            _id: 'cat3',
-            name: 'Marketing'
-          },
-          location: 'Makati, Philippines',
-          employmentType: 'Full-time',
-          salary: {
-            min: 35000,
-            max: 50000,
-            currency: 'PHP'
-          },
-          postedDate: '2024-01-10',
-          expiryDate: '2024-02-10',
-          applicationCount: 67,
-          viewCount: 189,
-          isFeatured: false,
-          isUrgent: false,
-          matchScore: 82,
-          matchReasons: [
-            'Digital marketing experience matches requirements',
-            'Communication skills align with role',
-            "Bachelor's degree in Marketing"
-          ],
-          skillsMatch: [
-            'Digital Marketing',
-            'Social Media',
-            'Content Creation'
-          ],
-          experienceMatch: ['1+ years marketing experience'],
-          educationMatch: ["Bachelor's in Marketing"],
-          eligibilityMatch: []
-        }
-      ];
-
-      setRecommendations(mockRecommendations);
-
+      console.error('Error refreshing recommendations:', error);
       toast({
-        title: 'Using Demo Data',
-        description: 'API not available, showing demo recommendations',
-        variant: 'default'
+        title: 'Refresh failed',
+        description: 'Could not regenerate recommendations right now.',
+        variant: 'destructive'
       });
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    if (user) {
-      loadRecommendations();
-    }
-  }, [user, filters]);
+    if (user && recResponse) checkAppliedJobs();
+  }, [user, recResponse]);
 
-  // Load user documents once when user is authenticated
   useEffect(() => {
-    if (user) {
-      loadUserDocuments();
-    }
+    if (user) loadUserDocuments();
   }, [user]);
 
-  // Load user documents for validation
+  useEffect(() => {
+    if (!user || !hasRequiredDocuments || autoRefreshedRef.current) return;
+    if (isLoading || isFetching || refreshing) return;
+
+    const hasParsedResume = userDocuments.some(
+      doc => isResumeDocument(doc) && doc.parsedData
+    );
+    const hasParsedPds = userDocuments.some(
+      doc => isPdsDocument(doc) && doc.parsedData
+    );
+    const needsResumeRefresh =
+      hasParsedResume && matchingMethod !== 'resume-ai-hybrid';
+    const needsInitialRefresh =
+      (hasParsedResume || hasParsedPds) &&
+      recommendations.length === 0 &&
+      !recResponse?.fromCache;
+
+    if (needsResumeRefresh || needsInitialRefresh) {
+      autoRefreshedRef.current = true;
+      loadRecommendations(true, true);
+    }
+  }, [
+    user,
+    hasRequiredDocuments,
+    userDocuments,
+    isLoading,
+    isFetching,
+    refreshing,
+    matchingMethod,
+    recommendations.length,
+    recResponse?.fromCache
+  ]);
+
   const loadUserDocuments = async () => {
     if (!authAPI.isAuthenticated()) return;
-
     try {
       const docs = await documentAPI.getMyDocuments();
-      setUserDocuments(docs || []);
+      const docsList = Array.isArray(docs) ? docs : [];
+      setUserDocuments(docsList);
+      setHasRequiredDocuments(
+        hasPdsDocument(docsList) || hasResumeDocument(docsList)
+      );
     } catch (error) {
       console.error('Error loading user documents:', error);
       setUserDocuments([]);
     }
   };
+
+  const RETURN_TO = '/dashboard/applicant/recommendations';
 
   // Handle job application with document validation
   const handleApply = async (jobId: string) => {
@@ -391,7 +293,11 @@ export default function JobRecommendationsPage() {
     // Check authentication
     if (!authAPI.isAuthenticated()) {
       sonnerToast.error('Please login to apply for this job');
-      router.push(`/login?redirect=/jobs/${jobId}/apply`);
+      router.push(
+        `/login?redirect=${encodeURIComponent(
+          withReturnTo(`/jobs/${jobId}/apply`, RETURN_TO)
+        )}`
+      );
       return;
     }
 
@@ -403,9 +309,9 @@ export default function JobRecommendationsPage() {
     }
 
     // Check document requirements based on job type
-    const isGovernmentJob = (job.companyId as any)?.isGovernment || false;
-    const hasPDS = userDocuments.some(doc => doc.type === 'pds');
-    const hasResume = userDocuments.some(doc => doc.type === 'resume');
+    const isGovernmentJob = checkGovernmentJob(job);
+    const hasPDS = hasPdsDocument(userDocuments);
+    const hasResume = hasResumeDocument(userDocuments);
 
     if (isGovernmentJob && !hasPDS) {
       sonnerToast.error(
@@ -413,7 +319,7 @@ export default function JobRecommendationsPage() {
         {
           action: {
             label: 'Upload PDS',
-            onClick: () => router.push('/dashboard/applicant/documents')
+            onClick: () => router.push('/dashboard/applicant/profile?manageDocs=1')
           },
           duration: 6000
         }
@@ -427,7 +333,7 @@ export default function JobRecommendationsPage() {
         {
           action: {
             label: 'Upload Resume',
-            onClick: () => router.push('/dashboard/applicant/documents')
+            onClick: () => router.push('/dashboard/applicant/profile?manageDocs=1')
           },
           duration: 6000
         }
@@ -435,8 +341,8 @@ export default function JobRecommendationsPage() {
       return;
     }
 
-    // Navigate to application page
-    router.push(`/jobs/${jobId}/apply`);
+    // Navigate to application page — return to recommendations on back
+    router.push(withReturnTo(`/jobs/${jobId}/apply`, RETURN_TO));
   };
 
   // Handle save job
@@ -489,495 +395,371 @@ export default function JobRecommendationsPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full">
-        <div className="flex items-center justify-center h-full">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-            <p className="text-gray-600 font-medium">
-              Loading personalized job recommendations...
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-sm text-muted-foreground">
+              Loading personalized job recommendations…
             </p>
           </div>
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Modern Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-20 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Star className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Job Recommendations
-              </h1>
-              <p className="text-sm text-gray-600">
-                AI-powered personalized job suggestions based on your profile
-              </p>
-            </div>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Job Recommendations"
+        description="AI job matches based on your uploaded resume — skills, experience, and education."
+      />
+
+      {fromCache && (
+        <div className="rounded-xl border border-teal-200 bg-teal-50/80 px-4 py-3 text-sm text-teal-900">
+          Showing cached recommendations. Cache lasts about 6 hours or until
+          your resume, profile, or the job list changes.
+        </div>
+      )}
+      {matchingMethod === 'resume-ai-hybrid' && !fromCache && (
+        <div className="rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">
+          Ranked with resume-led AI matching (skills, roles, education, and
+          certifications from your uploaded resume).
+        </div>
+      )}
+
+      {!hasRequiredDocuments && (
+        <div className="dashboard-surface border-orange-200/80 bg-orange-50/50 p-5">
+          <div className="mb-2 flex items-center gap-2 text-orange-900">
+            <AlertCircle className="h-5 w-5" />
+            <h2 className="font-semibold">Documents required</h2>
           </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300"
-              onClick={loadRecommendations}>
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Refresh
+          <p className="mb-4 text-sm leading-relaxed text-orange-900/90">
+            Upload a <strong>PDS</strong> or <strong>Resume/CV</strong> to get
+            personalized job recommendations based on your qualifications.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" asChild>
+              <Link href="/dashboard/applicant/profile?manageDocs=1">
+                <Upload className="mr-2 h-4 w-4" />
+                Upload documents
+              </Link>
             </Button>
-            <Button
-              size="sm"
-              className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-              asChild>
-              <Link href="/jobs" className="flex items-center gap-2">
-                <Search className="h-4 w-4" />
-                Browse All Jobs
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/dashboard/applicant/pds-template">
+                <FileText className="mr-2 h-4 w-4" />
+                Fill out PDS form
               </Link>
             </Button>
           </div>
         </div>
-      </header>
+      )}
 
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container py-8 space-y-8">
-          {/* No Documents Warning */}
-          {!hasRequiredDocuments && (
-            <Card className="border-orange-200 bg-orange-50/50">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-orange-800">
-                  <AlertCircle className="h-5 w-5" />
-                  Documents Required
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm text-orange-800 leading-relaxed mb-4">
-                  To receive personalized job recommendations, please upload at
-                  least one of the following documents:{' '}
-                  <strong>PDS (Personal Data Sheet)</strong> or{' '}
-                  <strong>Resume/CV</strong>. These documents help us match you
-                  with the most suitable job opportunities based on your
-                  qualifications and experience.
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <DashboardStatCard
+          label="Total recommendations"
+          value={recommendations.length}
+          hint="Personalized matches"
+          icon={Star}
+        />
+        <DashboardStatCard
+          label="High match jobs"
+          value={recommendations.filter(job => job.matchScore >= 90).length}
+          hint="90%+ match score"
+          icon={Target}
+        />
+        <DashboardStatCard
+          label="Featured jobs"
+          value={recommendations.filter(job => job.isFeatured).length}
+          hint="Premium listings"
+          icon={Award}
+        />
+        <DashboardStatCard
+          label="Urgent jobs"
+          value={recommendations.filter(job => job.isUrgent).length}
+          hint="Apply quickly"
+          icon={Zap}
+        />
+      </div>
+
+      <div className="dashboard-surface space-y-3 p-4 md:p-5">
+        <div>
+          <h2 className="text-sm font-semibold text-foreground">
+            Filter recommendations
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Refine matches by score, location, type, and category.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Select
+            value={filters.minMatchScore.toString()}
+            onValueChange={value =>
+              setFilters({ ...filters, minMatchScore: parseInt(value) })
+            }>
+            <SelectTrigger className="w-[150px] bg-background">
+              <SelectValue placeholder="Match Score" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="50">50%+ Match</SelectItem>
+              <SelectItem value="60">60%+ Match</SelectItem>
+              <SelectItem value="70">70%+ Match</SelectItem>
+              <SelectItem value="80">80%+ Match</SelectItem>
+              <SelectItem value="90">90%+ Match</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={filters.location}
+            onValueChange={value =>
+              setFilters({ ...filters, location: value })
+            }>
+            <SelectTrigger className="w-[150px] bg-background">
+              <SelectValue placeholder="Location" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Locations</SelectItem>
+              <SelectItem value="manila">Manila</SelectItem>
+              <SelectItem value="cebu">Cebu</SelectItem>
+              <SelectItem value="davao">Davao</SelectItem>
+              <SelectItem value="remote">Remote</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={filters.employmentType}
+            onValueChange={value =>
+              setFilters({ ...filters, employmentType: value })
+            }>
+            <SelectTrigger className="w-[150px] bg-background">
+              <SelectValue placeholder="Employment Type" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Types</SelectItem>
+              <SelectItem value="Full-time">Full-time</SelectItem>
+              <SelectItem value="Part-time">Part-time</SelectItem>
+              <SelectItem value="Contract">Contract</SelectItem>
+              <SelectItem value="Remote">Remote</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={filters.category}
+            onValueChange={value =>
+              setFilters({ ...filters, category: value })
+            }>
+            <SelectTrigger className="w-[180px] bg-background">
+              <SelectValue placeholder="Category" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Categories</SelectItem>
+              <SelectItem value="it">Information Technology</SelectItem>
+              <SelectItem value="marketing">Marketing</SelectItem>
+              <SelectItem value="finance">Finance</SelectItem>
+              <SelectItem value="healthcare">Healthcare</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {/* Job Recommendations */}
+          <div className="dashboard-surface space-y-4 p-4 md:p-5">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold text-foreground">
+                  Recommended Jobs
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Showing {recommendations.length} personalized recommendation
+                  {recommendations.length === 1 ? '' : 's'}
                 </p>
-                <div className="flex flex-wrap gap-3">
-                  <Button
-                    size="sm"
-                    asChild
-                    className="bg-orange-600 hover:bg-orange-700 text-white">
-                    <Link href="/dashboard/applicant/documents">
-                      <Upload className="h-4 w-4 mr-2" />
-                      Upload Documents Now
-                    </Link>
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    asChild
-                    className="border-orange-300 text-orange-700 hover:bg-orange-100">
-                    <Link href="/dashboard/applicant/pds-template">
-                      <FileText className="h-4 w-4 mr-2" />
-                      Fill Out PDS Form
-                    </Link>
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Recommendation Stats */}
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Total Recommendations
-                </CardTitle>
-                <Star className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {recommendations.length}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-blue-600">
-                  <TrendingUp className="h-3 w-3" />
-                  Personalized matches
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  High Match Jobs
-                </CardTitle>
-                <Target className="h-5 w-5 text-green-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {recommendations.filter(job => job.matchScore >= 90).length}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-green-600">
-                  <CheckCircle className="h-3 w-3" />
-                  90%+ match score
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Featured Jobs
-                </CardTitle>
-                <Award className="h-5 w-5 text-purple-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {recommendations.filter(job => job.isFeatured).length}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-purple-600">
-                  <Star className="h-3 w-3" />
-                  Premium listings
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-gray-700">
-                  Urgent Jobs
-                </CardTitle>
-                <Zap className="h-5 w-5 text-orange-600 group-hover:scale-110 transition-transform" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-gray-900">
-                  {recommendations.filter(job => job.isUrgent).length}
-                </div>
-                <div className="flex items-center gap-1 text-xs text-orange-600">
-                  <AlertCircle className="h-3 w-3" />
-                  Apply quickly
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Filters */}
-          <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:-translate-y-1">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Filter className="h-5 w-5 text-blue-600" />
-                Filter Recommendations
-              </CardTitle>
-              <CardDescription>
-                Refine your job recommendations based on your preferences
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-wrap gap-4 items-center rounded-xl bg-white/40 backdrop-blur-sm p-4 border border-white/50 shadow-sm">
-                <div className="flex items-center gap-2">
-                  <Target className="h-4 w-4 text-blue-600" />
-                  <span className="text-sm font-medium text-gray-700">
-                    Filters:
-                  </span>
-                </div>
-
-                <Select
-                  value={filters.minMatchScore.toString()}
-                  onValueChange={value =>
-                    setFilters({ ...filters, minMatchScore: parseInt(value) })
-                  }>
-                  <SelectTrigger className="w-[150px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                    <SelectValue placeholder="Match Score" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="50">50%+ Match</SelectItem>
-                    <SelectItem value="60">60%+ Match</SelectItem>
-                    <SelectItem value="70">70%+ Match</SelectItem>
-                    <SelectItem value="80">80%+ Match</SelectItem>
-                    <SelectItem value="90">90%+ Match</SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <Select
-                  value={filters.location}
-                  onValueChange={value =>
-                    setFilters({ ...filters, location: value })
-                  }>
-                  <SelectTrigger className="w-[150px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                    <SelectValue placeholder="Location" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Locations</SelectItem>
-                    <SelectItem value="manila">Manila</SelectItem>
-                    <SelectItem value="cebu">Cebu</SelectItem>
-                    <SelectItem value="davao">Davao</SelectItem>
-                    <SelectItem value="remote">Remote</SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <Select
-                  value={filters.employmentType}
-                  onValueChange={value =>
-                    setFilters({ ...filters, employmentType: value })
-                  }>
-                  <SelectTrigger className="w-[150px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                    <SelectValue placeholder="Employment Type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Types</SelectItem>
-                    <SelectItem value="Full-time">Full-time</SelectItem>
-                    <SelectItem value="Part-time">Part-time</SelectItem>
-                    <SelectItem value="Contract">Contract</SelectItem>
-                    <SelectItem value="Remote">Remote</SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <Select
-                  value={filters.category}
-                  onValueChange={value =>
-                    setFilters({ ...filters, category: value })
-                  }>
-                  <SelectTrigger className="w-[180px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                    <SelectValue placeholder="Category" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Categories</SelectItem>
-                    <SelectItem value="it">Information Technology</SelectItem>
-                    <SelectItem value="marketing">Marketing</SelectItem>
-                    <SelectItem value="finance">Finance</SelectItem>
-                    <SelectItem value="healthcare">Healthcare</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Job Recommendations */}
-          <div className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Recommended Jobs
-              </h2>
-              <div className="text-sm text-gray-600">
-                Showing {recommendations.length} personalized recommendations
               </div>
             </div>
 
             {recommendations.length === 0 ? (
-              <Card className="group hover:shadow-xl transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-                <CardContent className="text-center py-12">
-                  <Star className="h-16 w-16 mx-auto mb-4 text-gray-300" />
-                  <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                    No Recommendations Found
-                  </h3>
-                  <p className="text-gray-600 mb-6">
-                    We couldn't find any job recommendations matching your
-                    criteria. Try adjusting your filters or update your profile
-                    for better matches.
-                  </p>
-                  <div className="flex gap-3 justify-center">
-                    <Button
-                      variant="outline"
-                      className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80"
-                      onClick={() =>
-                        setFilters({
-                          minMatchScore: 50,
-                          location: 'all',
-                          employmentType: 'all',
-                          salaryRange: 'all',
-                          category: 'all'
-                        })
-                      }>
-                      Reset Filters
-                    </Button>
-                    <Button
-                      className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800"
-                      asChild>
-                      <Link href="/dashboard/applicant/profile">
-                        Update Profile
-                      </Link>
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+              <div className="flex flex-col items-center px-4 py-12 text-center">
+                <Star className="mb-3 h-12 w-12 text-muted-foreground/35" />
+                <h3 className="text-base font-semibold text-foreground">
+                  No recommendations found
+                </h3>
+                <p className="mt-1 max-w-md text-sm text-muted-foreground">
+                  We couldn&apos;t find matches for your criteria. Try adjusting
+                  filters or update your profile for better results.
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setFilters({
+                        minMatchScore: 50,
+                        location: 'all',
+                        employmentType: 'all',
+                        salaryRange: 'all',
+                        category: 'all'
+                      })
+                    }>
+                    Reset filters
+                  </Button>
+                  <Button size="sm" asChild>
+                    <Link href="/dashboard/applicant/profile">
+                      Update profile
+                    </Link>
+                  </Button>
+                </div>
+              </div>
             ) : (
-              <div className="grid gap-4">
-                {recommendations.map(job => (
-                  <Card
-                    key={job._id}
-                    className="group hover:shadow-lg transition-all duration-300 bg-white/80 backdrop-blur-xl border border-white/50 hover:-translate-y-0.5">
-                    <CardContent className="p-4">
-                      <div className="flex items-start justify-between gap-4">
-                        {/* Main Content */}
-                        <div className="flex-1 min-w-0">
-                          {/* Title and Badges */}
-                          <div className="flex items-center gap-2 mb-2 flex-wrap">
+              <div className="space-y-3">
+                {recommendations.map(job => {
+                  const jobHref = withReturnTo(
+                    `/jobs/${job._id}`,
+                    RETURN_TO
+                  );
+                  const applied = appliedJobs.has(job._id);
+                  return (
+                    <article
+                      key={job._id}
+                      className="rounded-xl border border-border/70 bg-background p-4 transition-colors hover:border-primary/25 sm:p-5">
+                      <div className="flex flex-col gap-4">
+                        <div className="min-w-0 flex-1 space-y-2.5">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
                             <Link
-                              href={`/jobs/${job._id}`}
-                              className="font-semibold text-lg text-gray-900 hover:text-blue-600 transition-colors">
+                              href={jobHref}
+                              className="font-display text-base font-semibold tracking-tight text-foreground transition-colors hover:text-primary sm:text-lg">
                               {job.title}
                             </Link>
-                            <Badge
-                              className={`text-xs font-semibold ${getMatchScoreColor(
-                                job.matchScore
-                              )}`}>
-                              {job.matchScore}% Match
-                            </Badge>
-                            {job.aiScore && (
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <Badge
-                                variant="outline"
-                                className="text-xs bg-purple-50 text-purple-700 border-purple-200">
-                                <Zap className="h-3 w-3 mr-1" />
-                                AI: {job.aiScore}%
+                                className={`text-xs font-semibold ${getMatchScoreColor(
+                                  job.matchScore
+                                )}`}>
+                                {job.matchScore}% Match
                               </Badge>
-                            )}
-                            {job.isFeatured && (
-                              <Badge variant="secondary" className="text-xs">
-                                <Star className="h-3 w-3 mr-1" />
-                                Featured
-                              </Badge>
-                            )}
-                            {job.isUrgent && (
-                              <Badge variant="destructive" className="text-xs">
-                                <AlertCircle className="h-3 w-3 mr-1" />
-                                Urgent
-                              </Badge>
-                            )}
+                              {job.aiScore ? (
+                                <Badge
+                                  variant="outline"
+                                  className="text-xs bg-secondary text-primary border-border">
+                                  <Zap className="mr-1 h-3 w-3" />
+                                  AI: {job.aiScore}%
+                                </Badge>
+                              ) : null}
+                              {job.isFeatured ? (
+                                <Badge variant="secondary" className="text-xs">
+                                  <Star className="mr-1 h-3 w-3" />
+                                  Featured
+                                </Badge>
+                              ) : null}
+                              {job.isUrgent ? (
+                                <Badge
+                                  variant="destructive"
+                                  className="text-xs">
+                                  <AlertCircle className="mr-1 h-3 w-3" />
+                                  Urgent
+                                </Badge>
+                              ) : null}
+                            </div>
                           </div>
 
-                          {/* Job Info - Compact Row */}
-                          <div className="flex items-center gap-3 text-sm text-gray-600 mb-2 flex-wrap">
-                            <span className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                            <span className="inline-flex items-center gap-1">
                               <Building className="h-3.5 w-3.5" />
                               {job.companyId.name}
                             </span>
-                            <span>•</span>
-                            <span className="flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1">
                               <MapPin className="h-3.5 w-3.5" />
                               {job.location}
                             </span>
-                            <span>•</span>
-                            <span className="flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1">
                               <Briefcase className="h-3.5 w-3.5" />
                               {job.employmentType}
                             </span>
-                            <span>•</span>
-                            <span className="flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1">
                               <PhilippinePeso className="h-3.5 w-3.5" />
                               {formatSalary(job.salary)}
                             </span>
                           </div>
 
-                          {/* Match Reasons - Compact */}
-                          <div className="mb-3">
-                            <div className="flex flex-wrap gap-1.5">
+                          {job.matchReasons.length > 0 ? (
+                            <ul className="space-y-1">
                               {job.matchReasons
                                 .slice(0, 3)
                                 .map((reason, index) => (
-                                  <span
+                                  <li
                                     key={index}
-                                    className="inline-flex items-center gap-1 text-xs text-gray-600 bg-green-50 px-2 py-1 rounded">
-                                    <CheckCircle className="h-3 w-3 text-green-500" />
-                                    {reason}
-                                  </span>
+                                    className="flex items-start gap-1.5 text-sm text-muted-foreground">
+                                    <CheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                    <span>{reason}</span>
+                                  </li>
                                 ))}
-                              {job.matchReasons.length > 3 && (
-                                <span className="text-xs text-gray-500 px-2 py-1">
-                                  +{job.matchReasons.length - 3} more
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                            </ul>
+                          ) : null}
 
-                          {/* Skills - Compact */}
-                          {job.skillsMatch.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 mb-3">
+                          {job.skillsMatch.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
                               {job.skillsMatch
                                 .slice(0, 5)
                                 .map((skill, index) => (
                                   <Badge
                                     key={index}
                                     variant="secondary"
-                                    className="text-xs bg-purple-50 text-purple-700 border-purple-200">
+                                    className="text-xs">
                                     {skill}
                                   </Badge>
                                 ))}
-                              {job.skillsMatch.length > 5 && (
+                              {job.skillsMatch.length > 5 ? (
                                 <Badge variant="secondary" className="text-xs">
                                   +{job.skillsMatch.length - 5}
                                 </Badge>
-                              )}
+                              ) : null}
                             </div>
-                          )}
-
-                          {/* Footer Info */}
-                          {/* <div className="flex items-center gap-4 text-xs text-gray-500">
-                            <span className="flex items-center gap-1">
-                              <Users className="h-3.5 w-3.5" />
-                              {job.applicationCount}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Eye className="h-3.5 w-3.5" />
-                              {job.viewCount}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Calendar className="h-3.5 w-3.5" />
-                              {Math.ceil(
-                                (new Date(job.expiryDate).getTime() -
-                                  new Date().getTime()) /
-                                  (1000 * 60 * 60 * 24)
-                              )} days left
-                            </span>
-                          </div> */}
+                          ) : null}
                         </div>
 
-                        {/* Actions - Compact */}
-                        <div className="flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                           <Button
                             variant="outline"
                             size="sm"
-                            className="h-8 w-8 p-0"
+                            className="h-9"
                             onClick={() => handleSaveJob(job._id)}>
-                            <Bookmark className="h-3.5 w-3.5" />
+                            <Bookmark className="mr-1.5 h-3.5 w-3.5" />
+                            Save
                           </Button>
                           <Button
-                            variant="default"
+                            variant="outline"
                             size="sm"
-                            className="h-8"
+                            className="h-9"
                             asChild>
-                            <Link href={`/jobs/${job._id}`}>
-                              <Eye className="h-3.5 w-3.5 mr-1" />
+                            <Link href={jobHref}>
+                              <Eye className="mr-1.5 h-3.5 w-3.5" />
                               View
                             </Link>
                           </Button>
-                          {appliedJobs.has(job._id) ? (
+                          {applied ? (
                             <Button
                               disabled
                               size="sm"
-                              className="h-8 bg-gray-400 cursor-not-allowed">
-                              <CheckCircle className="h-3.5 w-3.5 mr-1" />
+                              variant="secondary"
+                              className="h-9">
+                              <CheckCircle className="mr-1.5 h-3.5 w-3.5" />
                               Applied
                             </Button>
                           ) : (
                             <Button
                               size="sm"
-                              className="h-8 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800"
+                              className="h-9"
                               onClick={() => handleApply(job._id)}>
-                              <ArrowRight className="h-3.5 w-3.5 mr-1" />
+                              <ArrowRight className="mr-1.5 h-3.5 w-3.5" />
                               Apply
                             </Button>
                           )}
                         </div>
                       </div>
-                    </CardContent>
-                  </Card>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
-        </div>
-      </main>
-    </div>
+    </DashboardShell>
   );
 }

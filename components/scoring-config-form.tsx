@@ -373,7 +373,7 @@ export function ScoringConfigForm({
             </AlertDescription>
           </Alert>
 
-          <Alert className="col-span-2 md:col-span-1 bg-gradient-to-r from-blue-50 to-indigo-50 border-blue-200">
+          <Alert className="col-span-2 md:col-span-1 bg-gradient-to-r from-secondary to-secondary border-blue-200">
             <Info className="h-4 w-4 text-blue-600" />
             <AlertDescription>
               <div className="flex items-center justify-between">
@@ -409,7 +409,7 @@ export function ScoringConfigForm({
       </div>
 
       {/* Research Objectives Info */}
-      <Card className="bg-gradient-to-r from-blue-50 to-indigo-50 border-blue-200">
+      <Card className="bg-gradient-to-r from-secondary to-secondary border-blue-200">
         <CardHeader className="pb-3">
           <CardTitle className="text-base font-bold text-blue-900 flex items-center gap-2">
             📋 Research-Aligned PDS Criteria

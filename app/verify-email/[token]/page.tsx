@@ -95,10 +95,10 @@ export default function VerifyEmailPage() {
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
         <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
+          className="absolute top-40 right-20 w-72 h-72 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '2s' }}></div>
         <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+          className="absolute bottom-20 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '4s' }}></div>
       </div>
 
@@ -157,7 +157,7 @@ export default function VerifyEmailPage() {
                 </p>
                 <Button
                   onClick={handleResendVerification}
-                  className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800">
+                  className="w-full bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary">
                   <Mail className="mr-2 h-4 w-4" />
                   Resend Verification Email
                 </Button>
@@ -176,7 +176,7 @@ export default function VerifyEmailPage() {
           <CardFooter className="flex flex-col gap-3">
             {status === 'success' && (
               <Link href="/login" className="w-full">
-                <Button className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                <Button className="w-full bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                   Go to Login
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>

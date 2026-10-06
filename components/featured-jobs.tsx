@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { MapPin, Building, Clock, Briefcase, ChevronLeft, ChevronRight } from 'lucide-react';
+import { MapPin, Building, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CompanyLogo } from '@/components/company-logo';
 
 export type FeaturedJob = {
   id: string;
@@ -72,13 +73,11 @@ export function FeaturedJobs({ jobs }: FeaturedJobsProps) {
               <CardContent className="p-6">
                 <div className="mb-4 flex items-start justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-md bg-gray-100">
-                      <img
-                        src={job.logo || '/placeholder.svg'}
-                        alt={job.company}
-                        className="h-10 w-10 object-contain"
-                      />
-                    </div>
+                    <CompanyLogo
+                      logo={job.logo}
+                      name={job.company}
+                      className="h-12 w-12 rounded-md bg-gray-100"
+                    />
                     <div>
                       <h3 className="font-semibold">{job.title}</h3>
                       <p className="text-sm text-muted-foreground">

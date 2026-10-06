@@ -85,7 +85,7 @@ export const registerSchema = z
 
     confirmPassword: z.string().min(1, 'Please confirm your password'),
 
-    role: z.enum(['applicant', 'admin'], {
+    role: z.enum(['applicant'], {
       errorMap: () => ({ message: 'Please select a valid role' })
     })
   })

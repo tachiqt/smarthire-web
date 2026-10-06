@@ -1,1006 +1,404 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select';
-import { Separator } from '@/components/ui/separator';
-import {
-  TrendingUp,
-  Target,
-  Brain,
-  BarChart,
-  PieChart,
-  Activity,
-  Zap,
-  CheckCircle,
-  AlertCircle,
-  Clock,
-  Star,
-  Award,
-  Users,
-  Briefcase,
-  MapPin,
-  DollarSign,
-  Calendar,
-  Eye,
-  RefreshCw,
-  Download,
-  Share2,
-  Filter,
-  Search,
-  ArrowRight,
-  ChevronRight,
-  Info,
-  Lightbulb,
-  Shield,
-  BookOpen,
-  GraduationCap,
-  Building,
-  User,
-  FileText,
-  MessageSquare,
-  Settings,
-  HelpCircle,
-  Network,
-  Upload,
-  Video,
-  FileSpreadsheet,
-  Mail,
-  Image,
-  PhilippinePeso
-} from 'lucide-react';
 import Link from 'next/link';
 import {
+  AlertCircle,
+  Briefcase,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Target
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
   authAPI,
-  userAPI,
   applicationAPI,
-  jobAPI,
-  documentAPI
+  userAPI
 } from '@/lib/api-service';
+import {
+  DashboardShell,
+  DashboardPageHeader,
+  DashboardStatCard
+} from '@/components/dashboard-shell';
+import { getDashboardPath } from '@/lib/auth-routing';
 import { toast } from 'sonner';
+import { ApplicationSubmittedModal } from '@/components/application-submitted-modal';
+import { SuccessPredictionMatchCard } from '@/components/success-prediction-match-card';
+import {
+  useSuccessPrediction,
+  useRefreshSuccessPrediction
+} from '@/lib/hooks/use-applicant-queries';
+import { toMatchPercent } from '@/lib/success-prediction-utils';
+import type {
+  SuccessMatchAnalysis,
+  SuccessMatchDetails
+} from '@/lib/success-prediction-utils';
 
-interface SuccessPrediction {
-  _id: string;
-  jobId: string;
-  jobTitle: string;
-  companyName: string;
-  companyLogo?: string;
-  location: string;
-  salaryRange: { min: number; max: number; currency: string };
-  employmentType: string;
-  successScore: number;
-  confidenceLevel: 'high' | 'medium' | 'low';
-  factors: {
-    education: { score: number; weight: number; details: string };
-    experience: { score: number; weight: number; details: string };
-    skills: { score: number; weight: number; details: string };
-    location: { score: number; weight: number; details: string };
-    profileCompleteness: { score: number; weight: number; details: string };
-    marketDemand: { score: number; weight: number; details: string };
+const PAGE_SIZE = 6;
+
+function getMatchingLoadErrorMessage(err: unknown): string {
+  const e = err as {
+    code?: string;
+    message?: string;
+    response?: { status?: number; data?: { message?: string; error?: string } };
   };
-  recommendations: string[];
-  riskFactors: string[];
-  applicationTips: string[];
-  similarProfiles: {
-    successRate: number;
-    avgSalary: number;
-    commonSkills: string[];
-  };
-  createdAt: string;
+
+  if (e?.code === 'ECONNABORTED') {
+    return 'Success prediction is taking longer than usual. Click Refresh matches to try again.';
+  }
+  if (e?.response?.status === 429) {
+    return (
+      e.response.data?.message ||
+      'Too many requests. Please wait a minute and refresh.'
+    );
+  }
+  if (e?.response?.status === 401) {
+    return 'Your session expired. Please log in again.';
+  }
+
+  const serverMsg =
+    e?.response?.data?.message || e?.response?.data?.error || e?.message;
+
+  if (
+    serverMsg &&
+    /no pds or resume|upload and parse/i.test(serverMsg)
+  ) {
+    return serverMsg;
+  }
+
+  if (serverMsg && !/^request failed with status code/i.test(serverMsg)) {
+    return serverMsg;
+  }
+
+  return 'Could not load success predictions. Ensure your resume or PDS is uploaded and parsed, then click Refresh matches.';
 }
 
-interface PredictionInsight {
-  type: 'strength' | 'weakness' | 'opportunity' | 'threat';
-  title: string;
-  description: string;
-  impact: 'high' | 'medium' | 'low';
-  actionable: boolean;
-  recommendation: string;
+interface MatchResult {
+  job: any;
+  matchScore: number;
+  matchDetails?: SuccessMatchDetails;
+  analysis?: SuccessMatchAnalysis;
 }
 
 export default function SuccessPredictionPage() {
   const router = useRouter();
-  const [user, setUser] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [predictions, setPredictions] = useState<SuccessPrediction[]>([]);
-  const [insights, setInsights] = useState<PredictionInsight[]>([]);
-  const [activeTab, setActiveTab] = useState('overview');
-  const [filters, setFilters] = useState({
-    minScore: '70',
-    confidence: 'all',
-    category: 'all',
-    location: 'all'
-  });
+  const [authReady, setAuthReady] = useState(false);
+  const [page, setPage] = useState(1);
+  const [applications, setApplications] = useState<any[]>([]);
+  const [profileUser, setProfileUser] = useState<any>(null);
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [selectedApplication, setSelectedApplication] = useState<any | null>(
+    null
+  );
+  const [refreshing, setRefreshing] = useState(false);
+
+  const {
+    data,
+    isLoading,
+    isFetching,
+    error: queryError,
+    isError
+  } = useSuccessPrediction(PAGE_SIZE, authReady, page);
+
+  const refreshPrediction = useRefreshSuccessPrediction();
+
+  const matches: MatchResult[] = useMemo(() => {
+    if (!data) return [];
+    return Array.isArray(data) ? data : data?.matches || [];
+  }, [data]);
+
+  const total = !data || Array.isArray(data) ? matches.length : data.total ?? matches.length;
+  const totalPages = !data || Array.isArray(data)
+    ? Math.max(1, Math.ceil(matches.length / PAGE_SIZE))
+    : data.totalPages ?? 1;
+  const fromCache = !!(data && !Array.isArray(data) && data.fromCache);
+  const error = isError
+    ? getMatchingLoadErrorMessage(queryError)
+    : null;
 
   useEffect(() => {
-    const currentUser = authAPI.getCurrentUser();
-    if (!currentUser) {
+    if (!authAPI.isAuthenticated()) {
       router.push('/login');
       toast.error('Please log in to view success predictions.');
       return;
     }
-    setUser(currentUser);
-    loadPredictionData();
+    const user = authAPI.getCurrentUser();
+    if (!user || user.role !== 'applicant') {
+      toast.error('Access denied');
+      router.push(getDashboardPath(user?.role));
+      return;
+    }
+    if (user?.id) {
+      userAPI
+        .getUserById(user.id)
+        .then(setProfileUser)
+        .catch(() => setProfileUser(user));
+    }
+    applicationAPI
+      .getMyApplications()
+      .then(res => {
+        const list = Array.isArray(res?.applications)
+          ? res.applications
+          : Array.isArray(res)
+            ? res
+            : [];
+        setApplications(list);
+      })
+      .catch(() => setApplications([]));
+    setAuthReady(true);
   }, [router]);
 
-  const loadPredictionData = async () => {
-    setLoading(true);
-    try {
-      // Load success predictions and insights
-      const [predictionsResponse, insightsResponse] = await Promise.all([
-        getSuccessPredictions(),
-        getPredictionInsights()
-      ]);
+  const averageScore = useMemo(() => {
+    if (!matches.length) return 0;
+    const sum = matches.reduce((s, m) => s + toMatchPercent(m.matchScore), 0);
+    return Math.round(sum / matches.length);
+  }, [matches]);
 
-      setPredictions(predictionsResponse);
-      setInsights(insightsResponse);
-    } catch (error) {
-      console.error('Error loading prediction data:', error);
-
-      // Fallback to mock data
-      const mockPredictions: SuccessPrediction[] = [
-        {
-          _id: 'pred1',
-          jobId: 'job1',
-          jobTitle: 'Senior Software Developer',
-          companyName: 'TechCorp Philippines',
-          companyLogo: '/logos/techcorp.png',
-          location: 'Manila, Philippines',
-          salaryRange: { min: 80000, max: 120000, currency: 'PHP' },
-          employmentType: 'Full-time',
-          successScore: 87,
-          confidenceLevel: 'high',
-          factors: {
-            education: {
-              score: 95,
-              weight: 20,
-              details: "Bachelor's in Computer Science matches requirement"
-            },
-            experience: {
-              score: 85,
-              weight: 25,
-              details: '5+ years experience aligns with senior role'
-            },
-            skills: {
-              score: 90,
-              weight: 25,
-              details: 'Strong match in React, Node.js, TypeScript'
-            },
-            location: {
-              score: 100,
-              weight: 10,
-              details: 'Same city as job location'
-            },
-            profileCompleteness: {
-              score: 80,
-              weight: 10,
-              details: 'Profile is 80% complete'
-            },
-            marketDemand: {
-              score: 75,
-              weight: 10,
-              details: 'High demand for senior developers'
-            }
-          },
-          recommendations: [
-            'Highlight your React and Node.js projects in your portfolio',
-            'Emphasize your leadership experience in previous roles',
-            "Prepare specific examples of complex problems you've solved"
-          ],
-          riskFactors: [
-            'Limited experience with cloud platforms (AWS/Azure)',
-            'No formal certifications in relevant technologies'
-          ],
-          applicationTips: [
-            'Customize your cover letter to mention specific company projects',
-            'Prepare a technical presentation showcasing your skills',
-            "Research the company's tech stack and mention relevant experience"
-          ],
-          similarProfiles: {
-            successRate: 78,
-            avgSalary: 95000,
-            commonSkills: ['React', 'Node.js', 'TypeScript', 'MongoDB', 'Git']
-          },
-          createdAt: '2024-01-15T10:30:00Z'
-        },
-        {
-          _id: 'pred2',
-          jobId: 'job2',
-          jobTitle: 'Data Analyst',
-          companyName: 'Data Insights Inc',
-          companyLogo: '/logos/data-insights.png',
-          location: 'Cebu, Philippines',
-          salaryRange: { min: 50000, max: 75000, currency: 'PHP' },
-          employmentType: 'Full-time',
-          successScore: 72,
-          confidenceLevel: 'medium',
-          factors: {
-            education: {
-              score: 88,
-              weight: 20,
-              details: 'Statistics background aligns with role'
-            },
-            experience: {
-              score: 70,
-              weight: 25,
-              details: '2+ years data analysis experience'
-            },
-            skills: {
-              score: 75,
-              weight: 25,
-              details: 'Good Python and SQL skills'
-            },
-            location: {
-              score: 60,
-              weight: 10,
-              details: 'Different city but willing to relocate'
-            },
-            profileCompleteness: {
-              score: 85,
-              weight: 10,
-              details: 'Profile is 85% complete'
-            },
-            marketDemand: {
-              score: 80,
-              weight: 10,
-              details: 'Growing demand for data analysts'
-            }
-          },
-          recommendations: [
-            'Complete a data visualization course (Tableau/Power BI)',
-            'Build a portfolio with real data analysis projects',
-            'Consider getting certified in Python for data science'
-          ],
-          riskFactors: [
-            'Limited experience with advanced statistical methods',
-            'No experience with machine learning frameworks'
-          ],
-          applicationTips: [
-            'Create a data visualization showcasing your analytical skills',
-            "Prepare examples of insights you've derived from data",
-            'Show enthusiasm for learning new analytical tools'
-          ],
-          similarProfiles: {
-            successRate: 65,
-            avgSalary: 62500,
-            commonSkills: ['Python', 'SQL', 'Excel', 'Tableau', 'Statistics']
-          },
-          createdAt: '2024-01-12T14:20:00Z'
-        },
-        {
-          _id: 'pred3',
-          jobId: 'job3',
-          jobTitle: 'Marketing Specialist',
-          companyName: 'Creative Agency Co',
-          companyLogo: '/logos/creative-agency.png',
-          location: 'Makati, Philippines',
-          salaryRange: { min: 35000, max: 50000, currency: 'PHP' },
-          employmentType: 'Full-time',
-          successScore: 65,
-          confidenceLevel: 'medium',
-          factors: {
-            education: {
-              score: 85,
-              weight: 20,
-              details: 'Marketing degree matches requirement'
-            },
-            experience: {
-              score: 60,
-              weight: 25,
-              details: '1+ years marketing experience'
-            },
-            skills: {
-              score: 70,
-              weight: 25,
-              details: 'Good digital marketing skills'
-            },
-            location: {
-              score: 100,
-              weight: 10,
-              details: 'Same city as job location'
-            },
-            profileCompleteness: {
-              score: 75,
-              weight: 10,
-              details: 'Profile is 75% complete'
-            },
-            marketDemand: {
-              score: 70,
-              weight: 10,
-              details: 'Moderate demand for marketing roles'
-            }
-          },
-          recommendations: [
-            'Gain experience with social media advertising platforms',
-            'Learn about marketing automation tools',
-            'Build a portfolio showcasing successful campaigns'
-          ],
-          riskFactors: [
-            'Limited experience with paid advertising',
-            'No formal training in marketing analytics'
-          ],
-          applicationTips: [
-            'Prepare case studies of successful marketing campaigns',
-            'Show creativity in your application materials',
-            'Demonstrate understanding of target audience analysis'
-          ],
-          similarProfiles: {
-            successRate: 58,
-            avgSalary: 42500,
-            commonSkills: [
-              'Digital Marketing',
-              'Social Media',
-              'Content Creation',
-              'Analytics'
-            ]
-          },
-          createdAt: '2024-01-10T09:15:00Z'
-        }
-      ];
-
-      const mockInsights: PredictionInsight[] = [
-        {
-          type: 'strength',
-          title: 'Strong Technical Foundation',
-          description:
-            'Your technical skills in React, Node.js, and TypeScript are highly valued in the current job market.',
-          impact: 'high',
-          actionable: true,
-          recommendation:
-            'Continue building projects and contributing to open source to strengthen your portfolio.'
-        },
-        {
-          type: 'opportunity',
-          title: 'Cloud Computing Skills Gap',
-          description:
-            'Many high-paying positions require cloud platform experience (AWS, Azure, GCP).',
-          impact: 'high',
-          actionable: true,
-          recommendation:
-            'Consider taking cloud certification courses to increase your marketability.'
-        },
-        {
-          type: 'weakness',
-          title: 'Limited Leadership Experience',
-          description:
-            'Senior roles often require demonstrated leadership and mentoring experience.',
-          impact: 'medium',
-          actionable: true,
-          recommendation:
-            'Volunteer to lead small projects or mentor junior developers to build leadership skills.'
-        },
-        {
-          type: 'threat',
-          title: 'Competitive Market',
-          description:
-            'The software development market is highly competitive with many qualified candidates.',
-          impact: 'medium',
-          actionable: true,
-          recommendation:
-            'Focus on niche skills or emerging technologies to differentiate yourself.'
-        }
-      ];
-
-      setPredictions(mockPredictions);
-      setInsights(mockInsights);
-
-      toast({
-        title: 'Using Demo Data',
-        description: 'API not available, showing demo success predictions',
-        variant: 'default'
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getSuccessPredictions = async () => {
-    // This would call the actual API endpoint
-    // For now, return empty array to trigger mock data
-    throw new Error('API not implemented yet');
-  };
-
-  const getPredictionInsights = async () => {
-    // This would call the actual API endpoint
-    // For now, return empty array to trigger mock data
-    throw new Error('API not implemented yet');
-  };
-
-  const getScoreColor = (score: number) => {
-    if (score >= 80) return 'text-green-600 bg-green-100';
-    if (score >= 60) return 'text-yellow-600 bg-yellow-100';
-    return 'text-red-600 bg-red-100';
-  };
-
-  const getConfidenceColor = (confidence: string) => {
-    switch (confidence) {
-      case 'high':
-        return 'text-green-600 bg-green-100';
-      case 'medium':
-        return 'text-yellow-600 bg-yellow-100';
-      case 'low':
-        return 'text-red-600 bg-red-100';
-      default:
-        return 'text-gray-600 bg-gray-100';
-    }
-  };
-
-  const getInsightIcon = (type: string) => {
-    switch (type) {
-      case 'strength':
-        return <CheckCircle className="h-5 w-5 text-green-600" />;
-      case 'weakness':
-        return <AlertCircle className="h-5 w-5 text-red-600" />;
-      case 'opportunity':
-        return <Lightbulb className="h-5 w-5 text-blue-600" />;
-      case 'threat':
-        return <Shield className="h-5 w-5 text-orange-600" />;
-      default:
-        return <Info className="h-5 w-5 text-gray-600" />;
-    }
-  };
-
-  const getInsightColor = (type: string) => {
-    switch (type) {
-      case 'strength':
-        return 'bg-green-50 border-green-200';
-      case 'weakness':
-        return 'bg-red-50 border-red-200';
-      case 'opportunity':
-        return 'bg-blue-50 border-blue-200';
-      case 'threat':
-        return 'bg-orange-50 border-orange-200';
-      default:
-        return 'bg-gray-50 border-gray-200';
-    }
-  };
-
-  const formatSalary = (salary: {
-    min: number;
-    max: number;
-    currency: string;
-  }) => {
-    return `${
-      salary.currency
-    } ${salary.min.toLocaleString()} - ${salary.max.toLocaleString()}`;
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
+  const findApplicationForJob = (jobId: string) => {
+    return applications.find((app: any) => {
+      const appJobId =
+        app.jobId?._id || app.jobId?.id || app.jobId || app.job?._id;
+      return String(appJobId) === String(jobId);
     });
   };
 
-  if (loading) {
+  const handleApplyClick = async (jobId: string) => {
+    let existing = findApplicationForJob(jobId);
+    if (!existing) {
+      try {
+        const res = await applicationAPI.getMyApplications();
+        const list = Array.isArray(res?.applications)
+          ? res.applications
+          : Array.isArray(res)
+            ? res
+            : [];
+        setApplications(list);
+        existing = list.find((app: any) => {
+          const appJobId =
+            app.jobId?._id || app.jobId?.id || app.jobId || app.job?._id;
+          return String(appJobId) === String(jobId);
+        });
+      } catch {
+        // Fall through
+      }
+    }
+    if (existing) {
+      setSelectedApplication(existing);
+      setStatusModalOpen(true);
+      return;
+    }
+    router.push(
+      `/jobs/${jobId}/apply?from=${encodeURIComponent(
+        '/dashboard/applicant/success-prediction'
+      )}`
+    );
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      setPage(1);
+      const result = await refreshPrediction(PAGE_SIZE, 1);
+      toast.success(
+        result?.fromCache
+          ? 'Loaded predictions'
+          : 'Refreshed predictions with latest scoring'
+      );
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message || 'Could not refresh predictions'
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  if (authReady && isLoading && !data) {
     return (
-      <div className="flex flex-col h-full">
-        <div className="flex items-center justify-center h-full">
-          <div className="flex flex-col items-center gap-4 bg-white/80 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/50">
-            <div className="relative w-24 h-24 mb-4">
-              <div className="absolute inset-0 rounded-full bg-blue-500/20 animate-ping-slow"></div>
-              <div className="relative flex items-center justify-center w-full h-full rounded-full bg-blue-600">
-                <Brain className="h-12 w-12 text-white animate-pulse" />
-              </div>
-            </div>
-            <h2 className="text-2xl font-bold text-blue-800 mb-2">
-              Analyzing Your Success Potential...
-            </h2>
-            <p className="text-blue-700 text-opacity-80">
-              Loading personalized success predictions and insights.
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-sm text-muted-foreground">
+              Analyzing resume-related job matches…
             </p>
           </div>
         </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   return (
-    <div className="flex flex-col h-full p-6 bg-gradient-to-br from-blue-500/10 via-purple-500/5 to-pink-500/10 rounded-xl shadow-lg backdrop-blur-xl border border-white/50 animate-fade-in overflow-y-auto">
-      <div className="relative mb-6">
-        <div className="absolute -top-10 -left-10 w-48 h-48 bg-purple-300 rounded-full mix-blend-multiply filter blur-xl opacity-30 animate-blob"></div>
-        <div className="absolute -bottom-4 -right-4 w-32 h-32 bg-blue-300 rounded-full mix-blend-multiply filter blur-xl opacity-30 animate-blob animation-delay-2000"></div>
-        <h1 className="text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-700 to-purple-600 mb-2 relative z-10 animate-fade-in-down">
-          Success Prediction
-        </h1>
-        <p className="text-lg text-gray-700 relative z-10 animate-fade-in-up">
-          AI-powered insights to maximize your job application success.
-        </p>
+    <DashboardShell>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <DashboardPageHeader
+          title="Success Prediction"
+          description="Uses the same job/company scoring criteria as employer ranking — your match % should align with your ranking score after you apply."
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          className="shrink-0 rounded-lg"
+          onClick={handleRefresh}
+          disabled={refreshing || isFetching}>
+          {refreshing || isFetching ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="mr-2 h-4 w-4" />
+          )}
+          Refresh matches
+        </Button>
       </div>
 
-      <Tabs
-        value={activeTab}
-        onValueChange={setActiveTab}
-        className="flex-grow flex flex-col relative z-10">
-        <TabsList className="grid w-full grid-cols-4 bg-white/70 backdrop-blur-md border border-white/50 rounded-lg shadow-sm mb-6">
-          <TabsTrigger
-            value="overview"
-            className="data-[state=active]:bg-blue-500/20 data-[state=active]:text-blue-800 data-[state=active]:shadow-sm transition-all duration-300">
-            <BarChart className="h-4 w-4 mr-2" /> Overview
-          </TabsTrigger>
-          <TabsTrigger
-            value="predictions"
-            className="data-[state=active]:bg-blue-500/20 data-[state=active]:text-blue-800 data-[state=active]:shadow-sm transition-all duration-300">
-            <Target className="h-4 w-4 mr-2" /> Predictions
-          </TabsTrigger>
-          <TabsTrigger
-            value="insights"
-            className="data-[state=active]:bg-blue-500/20 data-[state=active]:text-blue-800 data-[state=active]:shadow-sm transition-all duration-300">
-            <Brain className="h-4 w-4 mr-2" /> Insights
-          </TabsTrigger>
-          <TabsTrigger
-            value="recommendations"
-            className="data-[state=active]:bg-blue-500/20 data-[state=active]:text-blue-800 data-[state=active]:shadow-sm transition-all duration-300">
-            <Lightbulb className="h-4 w-4 mr-2" /> Tips
-          </TabsTrigger>
-        </TabsList>
+      {(fromCache || (data && !isFetching)) && !error && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Sparkles className="h-3.5 w-3.5" />
+          {fromCache
+            ? 'Showing cached predictions — refresh for the latest breakdown.'
+            : isFetching
+              ? 'Updating scores…'
+              : 'Scores reflect your verified PDS/resume against each posting.'}
+        </p>
+      )}
 
-        <TabsContent
-          value="overview"
-          className="flex-grow flex flex-col space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 animate-fade-in-up">
-            <Card className="glass-card p-4 flex flex-col items-center text-center">
-              <TrendingUp className="h-8 w-8 text-green-600 mb-2" />
-              <CardTitle className="text-3xl font-bold text-green-800">
-                {Math.round(
-                  predictions.reduce((acc, p) => acc + p.successScore, 0) /
-                    predictions.length
-                ) || 0}
-                %
-              </CardTitle>
-              <CardDescription className="text-gray-600">
-                Average Success Score
-              </CardDescription>
-            </Card>
-            <Card className="glass-card p-4 flex flex-col items-center text-center">
-              <Target className="h-8 w-8 text-blue-600 mb-2" />
-              <CardTitle className="text-3xl font-bold text-blue-800">
-                {predictions.length}
-              </CardTitle>
-              <CardDescription className="text-gray-600">
-                Job Predictions
-              </CardDescription>
-            </Card>
-            <Card className="glass-card p-4 flex flex-col items-center text-center">
-              <Star className="h-8 w-8 text-purple-600 mb-2" />
-              <CardTitle className="text-3xl font-bold text-purple-800">
-                {predictions.filter(p => p.confidenceLevel === 'high').length}
-              </CardTitle>
-              <CardDescription className="text-gray-600">
-                High Confidence
-              </CardDescription>
-            </Card>
-            <Card className="glass-card p-4 flex flex-col items-center text-center">
-              <Award className="h-8 w-8 text-orange-600 mb-2" />
-              <CardTitle className="text-3xl font-bold text-orange-800">
-                {insights.filter(i => i.actionable).length}
-              </CardTitle>
-              <CardDescription className="text-gray-600">
-                Actionable Insights
-              </CardDescription>
-            </Card>
+      {error && (
+        <div className="dashboard-surface flex items-start gap-3 border-orange-200/80 bg-orange-50/50 p-4">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-orange-600" />
+          <p className="text-sm text-orange-900">{error}</p>
+        </div>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <DashboardStatCard
+          label="Average match"
+          value={`${averageScore}%`}
+          hint="This page"
+          icon={Target}
+        />
+        <DashboardStatCard
+          label="Related jobs"
+          value={total}
+          hint="Matched to your resume"
+          icon={Briefcase}
+        />
+      </div>
+
+      {!matches.length ? (
+        <div className="dashboard-surface flex flex-col items-center rounded-2xl px-6 py-12 text-center">
+          <Target className="mb-3 h-10 w-10 text-muted-foreground/40" />
+          <p className="font-medium text-foreground">No related matches yet</p>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">
+            Upload and parse your resume or PDS. Predictions only include jobs
+            related to your background — not every posting.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button asChild variant="outline" size="sm" className="rounded-lg">
+              <Link href="/dashboard/applicant/profile?manageDocs=1">
+                Upload documents
+              </Link>
+            </Button>
+            <Button
+              size="sm"
+              className="rounded-lg"
+              onClick={handleRefresh}
+              disabled={refreshing}>
+              {refreshing ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : null}
+              Refresh matches
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-5 xl:grid-cols-2">
+            {matches.map((match, index) => {
+              const job = match.job || {};
+              const jobId = String(job._id || `match-${index}`);
+              const alreadyApplied = !!findApplicationForJob(jobId);
+
+              return (
+                <SuccessPredictionMatchCard
+                  key={jobId}
+                  job={job}
+                  matchScore={match.matchScore}
+                  matchDetails={match.matchDetails}
+                  analysis={match.analysis}
+                  alreadyApplied={alreadyApplied}
+                  onApplyClick={() => handleApplyClick(jobId)}
+                />
+              );
+            })}
           </div>
 
-          <Card className="glass-card p-6 flex-grow animate-fade-in-up delay-100">
-            <CardHeader>
-              <CardTitle className="text-2xl font-bold text-blue-800">
-                Success Prediction Summary
-              </CardTitle>
-              <CardDescription className="text-gray-600">
-                Your overall job application success potential.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-800 mb-3">
-                    Top Strengths
-                  </h3>
-                  <div className="space-y-2">
-                    {insights
-                      .filter(i => i.type === 'strength')
-                      .slice(0, 3)
-                      .map((insight, index) => (
-                        <div key={index} className="flex items-start space-x-3">
-                          <CheckCircle className="h-5 w-5 text-green-500 mt-1 flex-shrink-0" />
-                          <div>
-                            <h4 className="font-medium text-gray-800">
-                              {insight.title}
-                            </h4>
-                            <p className="text-sm text-gray-600">
-                              {insight.description}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                  </div>
+          {totalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">
+                Page {page} of {totalPages} · {total} related job
+                {total === 1 ? '' : 's'}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1 || isFetching}
+                  onClick={() => setPage(p => Math.max(1, p - 1))}>
+                  Previous
+                </Button>
+                <div className="flex gap-1">
+                  {Array.from({ length: totalPages }, (_, i) => i + 1)
+                    .filter(
+                      p =>
+                        p === 1 ||
+                        p === totalPages ||
+                        Math.abs(p - page) <= 1
+                    )
+                    .map((p, idx, arr) => {
+                      const prev = arr[idx - 1];
+                      const showEllipsis = prev != null && p - prev > 1;
+                      return (
+                        <span key={p} className="flex items-center gap-1">
+                          {showEllipsis ? (
+                            <span className="px-1 text-muted-foreground">…</span>
+                          ) : null}
+                          <Button
+                            variant={p === page ? 'default' : 'outline'}
+                            size="sm"
+                            className="w-9"
+                            disabled={isFetching}
+                            onClick={() => setPage(p)}>
+                            {p}
+                          </Button>
+                        </span>
+                      );
+                    })}
                 </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-800 mb-3">
-                    Areas for Improvement
-                  </h3>
-                  <div className="space-y-2">
-                    {insights
-                      .filter(i => i.type === 'weakness')
-                      .slice(0, 3)
-                      .map((insight, index) => (
-                        <div key={index} className="flex items-start space-x-3">
-                          <AlertCircle className="h-5 w-5 text-red-500 mt-1 flex-shrink-0" />
-                          <div>
-                            <h4 className="font-medium text-gray-800">
-                              {insight.title}
-                            </h4>
-                            <p className="text-sm text-gray-600">
-                              {insight.description}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages || isFetching}
+                  onClick={() =>
+                    setPage(p => Math.min(totalPages, p + 1))
+                  }>
+                  Next
+                </Button>
               </div>
+            </div>
+          )}
+        </>
+      )}
 
-              <Separator className="my-6" />
-
-              <div>
-                <h3 className="text-lg font-semibold text-gray-800 mb-3">
-                  Quick Actions
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Button asChild className="gradient-button">
-                    <Link href="/dashboard/applicant/recommendations">
-                      View Job Recommendations{' '}
-                      <ChevronRight className="ml-2 h-4 w-4" />
-                    </Link>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    className="glass-button-secondary">
-                    <Link href="/dashboard/applicant/profile">
-                      Complete Profile <ChevronRight className="ml-2 h-4 w-4" />
-                    </Link>
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent
-          value="predictions"
-          className="flex-grow flex flex-col space-y-6">
-          <div className="flex flex-wrap gap-4 mb-4 animate-fade-in-up">
-            <Select
-              value={filters.minScore}
-              onValueChange={value =>
-                setFilters(prev => ({ ...prev, minScore: value }))
-              }>
-              <SelectTrigger className="w-[180px] glass-input">
-                <SelectValue placeholder="Min Score" />
-              </SelectTrigger>
-              <SelectContent className="glass-card">
-                <SelectItem value="50">50%+</SelectItem>
-                <SelectItem value="60">60%+</SelectItem>
-                <SelectItem value="70">70%+</SelectItem>
-                <SelectItem value="80">80%+</SelectItem>
-                <SelectItem value="90">90%+</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select
-              value={filters.confidence}
-              onValueChange={value =>
-                setFilters(prev => ({ ...prev, confidence: value }))
-              }>
-              <SelectTrigger className="w-[180px] glass-input">
-                <SelectValue placeholder="Confidence" />
-              </SelectTrigger>
-              <SelectContent className="glass-card">
-                <SelectItem value="all">All Levels</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="low">Low</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-grow animate-fade-in-up delay-100">
-            {predictions
-              .filter(p => p.successScore >= parseInt(filters.minScore))
-              .filter(
-                p =>
-                  filters.confidence === 'all' ||
-                  p.confidenceLevel === filters.confidence
-              )
-              .map(prediction => (
-                <Card
-                  key={prediction._id}
-                  className="glass-card p-6 flex flex-col hover:shadow-lg transition-shadow duration-300">
-                  <CardHeader className="flex flex-row items-center justify-between p-0 mb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-lg bg-gray-100 flex items-center justify-center">
-                        {prediction.companyLogo ? (
-                          <img
-                            src={prediction.companyLogo}
-                            alt={prediction.companyName}
-                            className="w-full h-full object-cover rounded-lg"
-                          />
-                        ) : (
-                          <Building className="h-6 w-6 text-gray-400" />
-                        )}
-                      </div>
-                      <div>
-                        <CardTitle className="text-xl font-bold text-blue-800">
-                          {prediction.jobTitle}
-                        </CardTitle>
-                        <CardDescription className="text-gray-600">
-                          {prediction.companyName}
-                        </CardDescription>
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-end gap-2">
-                      <Badge
-                        className={`text-sm font-semibold px-3 py-1 rounded-full border ${getScoreColor(
-                          prediction.successScore
-                        )}`}>
-                        {prediction.successScore}% Success
-                      </Badge>
-                      <Badge
-                        className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${getConfidenceColor(
-                          prediction.confidenceLevel
-                        )}`}>
-                        {prediction.confidenceLevel} confidence
-                      </Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="flex-grow p-0 space-y-4 text-gray-700">
-                    <div className="flex items-center gap-4 text-sm">
-                      <span className="flex items-center gap-1">
-                        <MapPin className="h-4 w-4 text-gray-500" />
-                        {prediction.location}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <PhilippinePeso className="h-4 w-4 text-gray-500" />
-                        {formatSalary(prediction.salaryRange)}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <Clock className="h-4 w-4 text-gray-500" />
-                        {prediction.employmentType}
-                      </span>
-                    </div>
-
-                    <div>
-                      <h4 className="font-semibold text-gray-800 mb-2">
-                        Success Factors:
-                      </h4>
-                      <div className="space-y-2">
-                        {Object.entries(prediction.factors).map(
-                          ([key, factor]) => (
-                            <div
-                              key={key}
-                              className="flex items-center justify-between">
-                              <span className="text-sm capitalize">
-                                {key.replace(/([A-Z])/g, ' $1')}
-                              </span>
-                              <div className="flex items-center gap-2">
-                                <Progress
-                                  value={factor.score}
-                                  className="w-20 h-2"
-                                />
-                                <span className="text-sm font-medium w-8">
-                                  {factor.score}%
-                                </span>
-                              </div>
-                            </div>
-                          )
-                        )}
-                      </div>
-                    </div>
-
-                    <Separator className="my-4" />
-
-                    <div>
-                      <h4 className="font-semibold text-gray-800 mb-2">
-                        Top Recommendations:
-                      </h4>
-                      <ul className="text-sm space-y-1">
-                        {prediction.recommendations
-                          .slice(0, 2)
-                          .map((rec, index) => (
-                            <li key={index} className="flex items-start gap-2">
-                              <ChevronRight className="h-3 w-3 text-blue-500 mt-1 flex-shrink-0" />
-                              {rec}
-                            </li>
-                          ))}
-                      </ul>
-                    </div>
-                  </CardContent>
-                  <CardFooter className="flex justify-end gap-2 p-0 mt-4">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="glass-button-secondary">
-                      <Eye className="h-4 w-4 mr-2" /> View Details
-                    </Button>
-                    <Button size="sm" className="gradient-button">
-                      Apply Now <ArrowRight className="ml-2 h-4 w-4" />
-                    </Button>
-                  </CardFooter>
-                </Card>
-              ))}
-          </div>
-        </TabsContent>
-
-        <TabsContent
-          value="insights"
-          className="flex-grow flex flex-col space-y-6">
-          <h2 className="text-2xl font-bold text-blue-800 mb-4 animate-fade-in-up">
-            Personalized Insights
-          </h2>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-grow animate-fade-in-up delay-100">
-            {insights.map((insight, index) => (
-              <Card
-                key={index}
-                className={`glass-card p-6 flex flex-col hover:shadow-lg transition-shadow duration-300 ${getInsightColor(
-                  insight.type
-                )}`}>
-                <CardHeader className="flex flex-row items-center justify-between p-0 mb-4">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`p-2 rounded-lg ${getInsightColor(
-                        insight.type
-                      )}`}>
-                      {getInsightIcon(insight.type)}
-                    </div>
-                    <div>
-                      <CardTitle className="text-xl font-bold text-gray-900">
-                        {insight.title}
-                      </CardTitle>
-                      <CardDescription className="text-gray-600 capitalize">
-                        {insight.type}
-                      </CardDescription>
-                    </div>
-                  </div>
-                  <Badge
-                    className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${
-                      insight.impact === 'high'
-                        ? 'bg-red-500/20 text-red-600 border-red-500'
-                        : insight.impact === 'medium'
-                        ? 'bg-yellow-500/20 text-yellow-600 border-yellow-500'
-                        : 'bg-blue-500/20 text-blue-600 border-blue-500'
-                    }`}>
-                    {insight.impact} impact
-                  </Badge>
-                </CardHeader>
-                <CardContent className="flex-grow p-0 space-y-3 text-gray-700">
-                  <p className="text-sm">{insight.description}</p>
-
-                  {insight.actionable && (
-                    <div className="p-3 rounded-lg bg-blue-50 border border-blue-200">
-                      <div className="flex items-start gap-2">
-                        <Lightbulb className="h-4 w-4 text-blue-600 mt-0.5" />
-                        <div>
-                          <span className="text-sm font-medium text-blue-900">
-                            Recommendation:
-                          </span>
-                          <p className="text-sm text-blue-700 mt-1">
-                            {insight.recommendation}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </TabsContent>
-
-        <TabsContent
-          value="recommendations"
-          className="flex-grow flex flex-col space-y-6">
-          <h2 className="text-2xl font-bold text-blue-800 mb-4 animate-fade-in-up">
-            Success Tips & Recommendations
-          </h2>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-grow animate-fade-in-up delay-100">
-            {predictions.map(prediction => (
-              <Card
-                key={prediction._id}
-                className="glass-card p-6 flex flex-col hover:shadow-lg transition-shadow duration-300">
-                <CardHeader className="p-0 mb-4">
-                  <CardTitle className="text-xl font-bold text-blue-800">
-                    {prediction.jobTitle}
-                  </CardTitle>
-                  <CardDescription className="text-gray-600">
-                    {prediction.companyName}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex-grow p-0 space-y-4">
-                  <div>
-                    <h4 className="font-semibold text-gray-800 mb-2">
-                      Application Tips:
-                    </h4>
-                    <ul className="text-sm space-y-1">
-                      {prediction.applicationTips.map((tip, index) => (
-                        <li key={index} className="flex items-start gap-2">
-                          <ChevronRight className="h-3 w-3 text-blue-500 mt-1 flex-shrink-0" />
-                          {tip}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <Separator className="my-4" />
-
-                  <div>
-                    <h4 className="font-semibold text-gray-800 mb-2">
-                      Risk Factors to Address:
-                    </h4>
-                    <ul className="text-sm space-y-1">
-                      {prediction.riskFactors.map((risk, index) => (
-                        <li key={index} className="flex items-start gap-2">
-                          <AlertCircle className="h-3 w-3 text-red-500 mt-1 flex-shrink-0" />
-                          {risk}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <Separator className="my-4" />
-
-                  <div>
-                    <h4 className="font-semibold text-gray-800 mb-2">
-                      Similar Profiles:
-                    </h4>
-                    <div className="text-sm space-y-1">
-                      <p>
-                        Success Rate:{' '}
-                        <span className="font-medium">
-                          {prediction.similarProfiles.successRate}%
-                        </span>
-                      </p>
-                      <p>
-                        Average Salary:{' '}
-                        <span className="font-medium">
-                          {formatSalary({
-                            min: prediction.similarProfiles.avgSalary,
-                            max: prediction.similarProfiles.avgSalary,
-                            currency: 'PHP'
-                          })}
-                        </span>
-                      </p>
-                      <p>
-                        Common Skills:{' '}
-                        <span className="font-medium">
-                          {prediction.similarProfiles.commonSkills.join(', ')}
-                        </span>
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </TabsContent>
-      </Tabs>
-    </div>
+      <ApplicationSubmittedModal
+        open={statusModalOpen}
+        onOpenChange={open => {
+          setStatusModalOpen(open);
+          if (!open) setSelectedApplication(null);
+        }}
+        application={selectedApplication}
+        user={profileUser}
+      />
+    </DashboardShell>
   );
 }

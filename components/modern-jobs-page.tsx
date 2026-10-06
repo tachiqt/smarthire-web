@@ -4,10 +4,10 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Slider } from '@/components/ui/slider';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   Select,
   SelectContent,
@@ -48,6 +48,7 @@ import {
   Award,
   PhilippinePeso
 } from 'lucide-react';
+import { getUploadUrl } from '@/lib/media-url';
 import {
   jobAPI,
   categoryAPI,
@@ -60,6 +61,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 // import { useInView } from 'react-intersection-observer';
 import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  PaginationControls,
+  PAGE_SIZE
+} from '@/components/pagination-controls';
 
 interface Job {
   _id: string;
@@ -74,17 +79,13 @@ interface Job {
   employmentType: string;
   salaryMin?: number;
   salaryMax?: number;
-  salary?: {
-    min?: number;
-    max?: number;
-    currency?: string;
-  };
+  salaryCurrency?: string;
+  salaryPeriod?: string;
   description: string;
   postedDate: string;
-  isRemote?: boolean;
+  allowsRemote?: boolean;
   isFeatured?: boolean;
   isUrgent?: boolean;
-  category?: string;
   categoryId?: {
     _id: string;
     name: string;
@@ -92,11 +93,9 @@ interface Job {
   experienceLevel?: string;
   skills?: string[];
   requirements?: string;
-  eligibility?: string;
-  civilServiceEligibility?: string[];
+  eligibility?: string[];
   applicationCount?: number;
   status: string;
-  // AI recommendation fields
   matchScore?: number;
   algorithmicScore?: number;
   aiScore?: number;
@@ -106,24 +105,65 @@ interface Job {
 
 interface FilterState {
   search: string;
-  category: string[];
+  category: string[]; // category ObjectIds — matches job.categoryId
   salaryRange: [number, number];
-  experienceLevel: string[];
+  experienceLevel: string[]; // schema enums from job posting form
   datePosted: string;
   employmentType: string[];
   location: string;
-  isRemote: boolean | null;
+  allowsRemote: boolean | null;
+  sort: string;
 }
 
-export function ModernJobsPage() {
+const EXPERIENCE_LEVELS = [
+  { label: 'Entry Level', value: 'Entry Level' },
+  { label: 'Junior', value: 'Junior' },
+  { label: 'Mid-Level', value: 'Mid-Level' },
+  { label: 'Senior', value: 'Senior' },
+  { label: 'Expert', value: 'Expert' }
+] as const;
+
+const EMPLOYMENT_TYPES = [
+  'Full-time',
+  'Part-time',
+  'Contract',
+  'Temporary',
+  'Internship'
+] as const;
+
+const DEFAULT_FILTERS: FilterState = {
+  search: '',
+  category: [],
+  salaryRange: [0, 200000],
+  experienceLevel: [],
+  datePosted: 'any',
+  employmentType: [],
+  location: '',
+  allowsRemote: null,
+  sort: '-postedDate'
+};
+
+const SALARY_MAX = 200000;
+
+export function ModernJobsPage({
+  variant = 'public',
+  basePath = '/jobs'
+}: {
+  variant?: 'public' | 'dashboard';
+  basePath?: string;
+} = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const isDashboard = variant === 'dashboard';
+  // Apply form stays on public /jobs/:id/apply (RolePublicGuard skips that path).
+  const applyBasePath = '/jobs';
   const [jobs, setJobs] = useState<Job[]>([]);
   const [filteredJobs, setFilteredJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageLoading, setPageLoading] = useState(false);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalJobs, setTotalJobs] = useState(0);
   const [categories, setCategories] = useState<any[]>([]);
   const [savedJobs, setSavedJobs] = useState<string[]>([]);
   const [recentlyViewed, setRecentlyViewed] = useState<Job[]>([]);
@@ -137,104 +177,163 @@ export function ModernJobsPage() {
     new Set()
   );
   const [userDocuments, setUserDocuments] = useState<any[]>([]);
-  const [filters, setFilters] = useState<FilterState>({
-    search: '',
-    category: [],
-    salaryRange: [0, 200000],
-    experienceLevel: [],
-    datePosted: '',
-    employmentType: [],
-    location: '',
-    isRemote: null
-  });
+  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [debouncedSalary, setDebouncedSalary] = useState<[number, number]>([
+    0, SALARY_MAX
+  ]);
 
-  const loadMoreRef = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(false);
+  const initialLoadDone = useRef(false);
 
-  // Load initial data
+  const isJobRemote = (job: Job) => !!job.allowsRemote;
+
+  const buildJobQuery = useCallback(
+    (pageNum: number) => {
+      const companyId = searchParams.get('company');
+      const governmentOnly = searchParams.get('government') === 'true';
+      const params: Record<string, string | number> = {
+        limit: PAGE_SIZE,
+        page: pageNum,
+        sort: filters.sort || '-postedDate'
+      };
+
+      if (companyId) params.companyId = companyId;
+      if (governmentOnly) params.government = 'true';
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+      if (filters.category[0]) params.category = filters.category[0];
+      if (filters.employmentType.length)
+        params.type = filters.employmentType.join(',');
+      if (filters.experienceLevel.length)
+        params.experienceLevel = filters.experienceLevel.join(',');
+      if (filters.location.trim()) params.location = filters.location.trim();
+      if (filters.allowsRemote !== null)
+        params.allowsRemote = String(filters.allowsRemote);
+      if (debouncedSalary[0] > 0) params.salaryMin = debouncedSalary[0];
+      if (debouncedSalary[1] < SALARY_MAX) params.salaryMax = debouncedSalary[1];
+      if (filters.datePosted && filters.datePosted !== 'any')
+        params.postedWithin = filters.datePosted;
+
+      return params;
+    },
+    [searchParams, filters, debouncedSearch, debouncedSalary]
+  );
+
+  // Debounce search input
   useEffect(() => {
-    const loadInitialData = async () => {
+    const t = setTimeout(() => setDebouncedSearch(filters.search), 350);
+    return () => clearTimeout(t);
+  }, [filters.search]);
+
+  // Debounce salary slider
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSalary(filters.salaryRange), 300);
+    return () => clearTimeout(t);
+  }, [filters.salaryRange]);
+
+  // Load categories + auth extras once; fetch jobs whenever filters change
+  useEffect(() => {
+    const loadShell = async () => {
       try {
-        setLoading(true);
+        const categoriesRes = await categoryAPI.getCategories();
+        setCategories(
+          Array.isArray(categoriesRes)
+            ? categoriesRes
+            : categoriesRes?.categories || categoriesRes?.data || []
+        );
 
-        // Get company filter from URL params
-        const companyId = searchParams.get('company');
-
-        const [jobsRes, categoriesRes] = await Promise.all([
-          jobAPI.getJobs({
-            limit: 20,
-            page: 1,
-            ...(companyId && { companyId })
-          }),
-          categoryAPI.getCategories()
-        ]);
-
-        const jobsData = jobsRes.jobs || jobsRes;
-        setJobs(jobsData);
-        setFilteredJobs(jobsData);
-        setCategories(categoriesRes.categories || categoriesRes);
-
-        // If company filter is active, show a message
-        if (companyId) {
-          const companyName =
-            jobsData.length > 0 ? jobsData[0].companyId?.name : 'this company';
-          toast.success(`Showing jobs from ${companyName}`);
-        }
-
-        // Load saved jobs from localStorage
         const saved = JSON.parse(localStorage.getItem('savedJobs') || '[]');
         setSavedJobs(saved);
-
-        // Load recently viewed jobs
         const viewed = JSON.parse(
           localStorage.getItem('recentlyViewedJobs') || '[]'
         );
         setRecentlyViewed(viewed.slice(0, 5));
 
-        // Load user documents if authenticated
         if (authAPI.isAuthenticated()) {
-          try {
-            const docs = await documentAPI.getMyDocuments();
-            setUserDocuments(docs || []);
-          } catch (error) {
-            console.error('Error loading user documents:', error);
-            setUserDocuments([]);
+          const user = authAPI.getCurrentUser();
+          const [docsResult, applicationsResult, recommendationsResult] =
+            await Promise.allSettled([
+              documentAPI.getMyDocuments(),
+              user?.id
+                ? applicationAPI.getMyApplications()
+                : Promise.resolve(null),
+              jobAPI.getJobRecommendations({ limit: 3 })
+            ]);
+
+          if (docsResult.status === 'fulfilled') {
+            setUserDocuments(docsResult.value || []);
+          }
+          if (
+            applicationsResult.status === 'fulfilled' &&
+            applicationsResult.value
+          ) {
+            const appliedJobIds = new Set<string>(
+              applicationsResult.value.applications?.map(
+                (app: any) => app.jobId._id
+              ) || []
+            );
+            setUserApplications(appliedJobIds);
+          }
+          if (recommendationsResult.status === 'fulfilled') {
+            const recommendations =
+              recommendationsResult.value.recommendations ||
+              recommendationsResult.value;
+            setRecommendedJobs(
+              Array.isArray(recommendations)
+                ? recommendations.slice(0, 3)
+                : []
+            );
+          }
+        }
+      } catch (error) {
+        console.error('Error loading jobs shell:', error);
+      }
+    };
+
+    loadShell();
+  }, []);
+
+  useEffect(() => {
+    const fetchJobs = async () => {
+      try {
+        setLoading(true);
+        const params = buildJobQuery(1);
+        const jobsRes = await jobAPI.getJobs(params);
+        const jobsData = jobsRes.jobs || jobsRes;
+        setJobs(jobsData);
+        setFilteredJobs(jobsData);
+        setPage(1);
+        setTotalJobs(jobsRes.total ?? jobsData.length);
+        setTotalPages(
+          Math.max(
+            1,
+            Number(jobsRes.totalPages) ||
+              Math.ceil((jobsRes.total ?? jobsData.length) / PAGE_SIZE) ||
+              1
+          )
+        );
+
+        if (!initialLoadDone.current) {
+          initialLoadDone.current = true;
+          const companyId = searchParams.get('company');
+          const governmentOnly = searchParams.get('government') === 'true';
+          if (companyId) {
+            const companyName =
+              jobsData.length > 0
+                ? jobsData[0].companyId?.name
+                : 'this company';
+            toast.success(`Showing jobs from ${companyName}`);
+          } else if (governmentOnly) {
+            toast.success('Showing government jobs');
           }
         }
 
-        // Load AI-powered job recommendations
-        try {
-          const recommendationsRes = await jobAPI.getJobRecommendations({
-            limit: 3
-          });
-          const recommendations =
-            recommendationsRes.recommendations || recommendationsRes;
-          setRecommendedJobs(recommendations.slice(0, 3));
-        } catch (error) {
-          console.error('Error loading recommendations:', error);
-          // Fallback to first 3 jobs if recommendations fail
+        if (
+          !authAPI.isAuthenticated() &&
+          recommendedJobs.length === 0 &&
+          jobsData.length > 0
+        ) {
           setRecommendedJobs(jobsData.slice(0, 3));
         }
-
-        // Load user applications if authenticated
-        if (authAPI.isAuthenticated()) {
-          try {
-            const user = authAPI.getCurrentUser();
-            if (user?.id) {
-              const applicationsRes = await applicationAPI.getMyApplications();
-              const appliedJobIds = new Set<string>(
-                applicationsRes.applications?.map(
-                  (app: any) => app.jobId._id
-                ) || []
-              );
-              setUserApplications(appliedJobIds);
-            }
-          } catch (error) {
-            console.error('Error loading user applications:', error);
-          }
-        }
-
-        setHasMore(jobsData.length === 20);
       } catch (error) {
         console.error('Error loading jobs:', error);
         toast.error('Failed to load jobs');
@@ -243,137 +342,37 @@ export function ModernJobsPage() {
       }
     };
 
-    loadInitialData();
-  }, [searchParams]);
+    fetchJobs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buildJobQuery, searchParams]);
 
-  // Handle infinite scroll
-  useEffect(() => {
-    if (inView && hasMore && !loadingMore) {
-      loadMoreJobs();
-    }
-  }, [inView, hasMore, loadingMore]);
-
-  const loadMoreJobs = async () => {
-    if (loadingMore) return;
+  const goToPage = async (nextPage: number) => {
+    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
 
     try {
-      setLoadingMore(true);
-      const nextPage = page + 1;
-
-      // Get company filter from URL params
-      const companyId = searchParams.get('company');
-
-      const jobsRes = await jobAPI.getJobs({
-        limit: 20,
-        page: nextPage,
-        ...(companyId && { companyId })
-      });
-      const newJobs = jobsRes.jobs || jobsRes;
-
-      if (newJobs.length > 0) {
-        setJobs(prev => [...prev, ...newJobs]);
-        setFilteredJobs(prev => [...prev, ...newJobs]);
-        setPage(nextPage);
-        setHasMore(newJobs.length === 20);
-      } else {
-        setHasMore(false);
-      }
+      setPageLoading(true);
+      const jobsRes = await jobAPI.getJobs(buildJobQuery(nextPage));
+      const jobsData = jobsRes.jobs || jobsRes;
+      setJobs(jobsData);
+      setFilteredJobs(jobsData);
+      setPage(nextPage);
+      setTotalJobs(jobsRes.total ?? jobsData.length);
+      setTotalPages(
+        Math.max(
+          1,
+          Number(jobsRes.totalPages) ||
+            Math.ceil((jobsRes.total ?? jobsData.length) / PAGE_SIZE) ||
+            1
+        )
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
-      console.error('Error loading more jobs:', error);
-      toast.error('Failed to load more jobs');
+      console.error('Error loading jobs page:', error);
+      toast.error('Failed to load jobs');
     } finally {
-      setLoadingMore(false);
+      setPageLoading(false);
     }
   };
-
-  // Apply filters
-  const applyFilters = useCallback(() => {
-    let filtered = [...jobs];
-
-    // Search filter
-    if (filters.search) {
-      const searchLower = filters.search.toLowerCase();
-      filtered = filtered.filter(
-        job =>
-          job.title.toLowerCase().includes(searchLower) ||
-          job.companyId?.name.toLowerCase().includes(searchLower) ||
-          job.description.toLowerCase().includes(searchLower) ||
-          job.location.toLowerCase().includes(searchLower)
-      );
-    }
-
-    // Category filter
-    if (filters.category.length > 0) {
-      filtered = filtered.filter(job =>
-        filters.category.includes(job.category || '')
-      );
-    }
-
-    // Salary range filter - only apply if not at default max range
-    if (filters.salaryRange[1] < 200000) {
-      filtered = filtered.filter(job => {
-        const minSalary = job.salaryMin || 0;
-        const maxSalary = job.salaryMax || 999999;
-        // Job should overlap with the selected salary range
-        return (
-          maxSalary >= filters.salaryRange[0] &&
-          minSalary <= filters.salaryRange[1]
-        );
-      });
-    }
-
-    // Experience level filter
-    if (filters.experienceLevel.length > 0) {
-      filtered = filtered.filter(job =>
-        filters.experienceLevel.includes(job.experienceLevel || '')
-      );
-    }
-
-    // Date posted filter
-    if (filters.datePosted && filters.datePosted !== 'any') {
-      const now = new Date();
-      const filterDate = new Date();
-
-      switch (filters.datePosted) {
-        case 'today':
-          filterDate.setDate(now.getDate() - 1);
-          break;
-        case 'week':
-          filterDate.setDate(now.getDate() - 7);
-          break;
-        case 'month':
-          filterDate.setMonth(now.getMonth() - 1);
-          break;
-      }
-
-      filtered = filtered.filter(job => new Date(job.postedDate) >= filterDate);
-    }
-
-    // Employment type filter
-    if (filters.employmentType.length > 0) {
-      filtered = filtered.filter(job =>
-        filters.employmentType.includes(job.employmentType)
-      );
-    }
-
-    // Location filter
-    if (filters.location) {
-      filtered = filtered.filter(job =>
-        job.location.toLowerCase().includes(filters.location.toLowerCase())
-      );
-    }
-
-    // Remote filter
-    if (filters.isRemote !== null) {
-      filtered = filtered.filter(job => job.isRemote === filters.isRemote);
-    }
-
-    setFilteredJobs(filtered);
-  }, [jobs, filters]);
-
-  useEffect(() => {
-    applyFilters();
-  }, [applyFilters]);
 
   const handleSaveJob = (jobId: string) => {
     const newSavedJobs = savedJobs.includes(jobId)
@@ -403,17 +402,23 @@ export function ModernJobsPage() {
   };
 
   const handleJobClick = async (job: Job) => {
+    handleViewJob(job);
+
+    if (isDashboard) {
+      router.push(`/jobs/${job._id}`);
+      return;
+    }
+
     setSelectedJob(job);
     setShowJobDetails(true);
-    handleViewJob(job);
 
     // Load similar jobs
     setLoadingSimilar(true);
     try {
       const similarRes = await jobAPI.getJobs({
         limit: 6,
-        category: job.category,
-        search: job.title.split(' ')[0] // Use first word of job title
+        ...(job.categoryId?._id && { category: job.categoryId._id }),
+        search: job.title.split(' ')[0]
       });
       const similar = similarRes.jobs || similarRes;
       setSimilarJobs(similar.filter((j: Job) => j._id !== job._id).slice(0, 5));
@@ -441,18 +446,23 @@ export function ModernJobsPage() {
     // Check if user is authenticated
     if (!authAPI.isAuthenticated()) {
       toast.error('Please login to apply for this job');
-      router.push(`/login?redirect=/jobs/${job._id}/apply`);
+      router.push(
+        `/login?redirect=${encodeURIComponent(`${applyBasePath}/${job._id}/apply`)}`
+      );
       return;
     }
 
     // Check if required documents are uploaded
     const isGovernmentJob =
       job.companyId?.isGovernment ||
-      job.category?.toLowerCase().includes('government') ||
       job.categoryId?.name?.toLowerCase().includes('government') ||
       false;
-    const hasPDS = userDocuments.some(doc => doc.type === 'pds');
-    const hasResume = userDocuments.some(doc => doc.type === 'resume');
+    const hasPDS = userDocuments.some(
+      doc => doc.type === 'pds'
+    );
+    const hasResume = userDocuments.some(
+      doc => doc.type === 'resume' || doc.type === 'cv'
+    );
 
     if (isGovernmentJob && !hasPDS) {
       toast.error(
@@ -460,7 +470,7 @@ export function ModernJobsPage() {
         {
           action: {
             label: 'Upload PDS',
-            onClick: () => router.push('/dashboard/applicant/documents')
+            onClick: () => router.push('/dashboard/applicant/profile?manageDocs=1')
           },
           duration: 6000
         }
@@ -474,7 +484,7 @@ export function ModernJobsPage() {
         {
           action: {
             label: 'Upload Resume',
-            onClick: () => router.push('/dashboard/applicant/documents')
+            onClick: () => router.push('/dashboard/applicant/profile?manageDocs=1')
           },
           duration: 6000
         }
@@ -484,7 +494,7 @@ export function ModernJobsPage() {
 
     // All checks passed, proceed to application
     closeJobDetails();
-    router.push(`/jobs/${job._id}/apply`);
+    router.push(`${applyBasePath}/${job._id}/apply`);
   };
 
   const isJobApplied = (jobId: string) => {
@@ -492,30 +502,23 @@ export function ModernJobsPage() {
   };
 
   const clearFilters = () => {
-    setFilters({
-      search: '',
-      category: [],
-      salaryRange: [0, 200000],
-      experienceLevel: [],
-      datePosted: '',
-      employmentType: [],
-      location: '',
-      isRemote: null
-    });
+    setFilters(DEFAULT_FILTERS);
+    setDebouncedSearch('');
+    setDebouncedSalary([0, SALARY_MAX]);
   };
 
-  const formatSalary = (job: Job) => {
-    // Handle new salary object format
-    if (job.salary) {
-      const { min, max, currency = 'PHP' } = job.salary;
-      if (!min && !max) return 'Salary not specified';
-      if (min && max)
-        return `₱${min.toLocaleString()} - ₱${max.toLocaleString()}`;
-      if (min) return `₱${min.toLocaleString()}+`;
-      if (max) return `Up to ₱${max.toLocaleString()}`;
-    }
+  const activeFilterCount = [
+    filters.category.length > 0,
+    filters.experienceLevel.length > 0,
+    filters.employmentType.length > 0,
+    filters.allowsRemote !== null,
+    filters.datePosted !== 'any',
+    filters.location.trim().length > 0,
+    debouncedSalary[0] > 0 || debouncedSalary[1] < SALARY_MAX,
+    debouncedSearch.trim().length > 0
+  ].filter(Boolean).length;
 
-    // Handle legacy salary fields
+  const formatSalary = (job: Job) => {
     const min = job.salaryMin;
     const max = job.salaryMax;
     if (!min && !max) return 'Salary not specified';
@@ -540,109 +543,115 @@ export function ModernJobsPage() {
     return `${diffInWeeks}w ago`;
   };
 
+  const isGovernmentJob = (job: Job) =>
+    job.companyId?.isGovernment ||
+    job.categoryId?.name?.toLowerCase().includes('government') ||
+    false;
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-      {/* Background Blobs */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-        <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '2s' }}></div>
-        <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
-          style={{ animationDelay: '4s' }}></div>
-      </div>
+    <div
+      className={
+        isDashboard
+          ? 'bg-transparent'
+          : 'min-h-[70vh] bg-gradient-to-b from-slate-50 via-background to-background'
+      }>
+      <div
+        className={
+          isDashboard
+            ? 'w-full'
+            : 'w-full px-3 py-6 sm:px-4 md:px-5 md:py-8 lg:px-6'
+        }>
+        {/* Hero search */}
+        <div className={isDashboard ? 'mb-6' : 'mb-8 md:mb-10'}>
+          {!isDashboard && (
+            <>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-primary">
+                Sto. Tomas PESO
+              </p>
+              <h1 className="font-display mb-2 text-3xl font-extrabold tracking-tight text-foreground md:text-4xl">
+                Find Your Dream Job
+              </h1>
+              <p className="mb-6 max-w-2xl text-base text-muted-foreground md:text-lg">
+                Discover opportunities from local employers and government
+                offices across Sto. Tomas and beyond.
+              </p>
+            </>
+          )}
 
-      <div className="container mx-auto px-4 py-8 relative z-10">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent mb-4">
-            Find Your Dream Job
-          </h1>
-          <p className="text-gray-600 text-lg">
-            Discover amazing opportunities in Sto. Tomas and beyond
-          </p>
-        </div>
-
-        <div className="flex flex-col lg:flex-row gap-8">
-          {/* Left Sidebar - Filters */}
-          <div className="bg-white/80 backdrop-blur-xl rounded-3xl p-6 shadow-lg border border-white/50 sticky top-4">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl font-semibold text-gray-900 flex items-center gap-2">
-                <Filter className="h-5 w-5 text-blue-600" />
-                Filters
-              </h2>
+          <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-sm md:p-5">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Job title, keyword, or company..."
+                  value={filters.search}
+                  onChange={e =>
+                    setFilters(prev => ({ ...prev, search: e.target.value }))
+                  }
+                  className="h-12 rounded-xl border-border/50 bg-muted/40 pl-10 text-base"
+                />
+              </div>
+              <div className="relative md:w-56">
+                <MapPin className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Location"
+                  value={filters.location}
+                  onChange={e =>
+                    setFilters(prev => ({ ...prev, location: e.target.value }))
+                  }
+                  className="h-12 rounded-xl border-border/50 bg-muted/40 pl-10"
+                />
+              </div>
               <Button
-                variant="ghost"
-                size="sm"
-                onClick={clearFilters}
-                className="text-gray-500 hover:text-gray-700">
-                <X className="h-4 w-4" />
+                type="button"
+                variant="outline"
+                className="h-12 gap-2 rounded-xl lg:hidden"
+                onClick={() => setShowFilters(v => !v)}>
+                <Filter className="h-4 w-4" />
+                Filters
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-primary-foreground">
+                    {activeFilterCount}
+                  </span>
+                )}
               </Button>
             </div>
 
-            <div className="space-y-6">
-              {/* Search */}
-              <div className="space-y-1">
-                <div className="relative">
-                  <Input
-                    placeholder="Job title, company, keyword..."
-                    value={filters.search}
-                    onChange={e =>
-                      setFilters(prev => ({
-                        ...prev,
-                        search: e.target.value
-                      }))
-                    }
-                    className="pl-1 bg-white/60 backdrop-blur-sm border-white/50"
-                  />
-                </div>
-              </div>
-
-              {/* Job Category */}
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
+                <Label className="text-sm font-medium text-foreground">
                   Job Category
                 </Label>
-                <div className="space-y-2 max-h-32 overflow-y-auto">
-                  {categories.map(category => (
-                    <div
-                      key={category._id}
-                      className="flex items-center space-x-2">
-                      <Checkbox
-                        id={`category-${category._id}`}
-                        checked={filters.category.includes(category.name)}
-                        onCheckedChange={checked => {
-                          if (checked) {
-                            setFilters(prev => ({
-                              ...prev,
-                              category: [...prev.category, category.name]
-                            }));
-                          } else {
-                            setFilters(prev => ({
-                              ...prev,
-                              category: prev.category.filter(
-                                c => c !== category.name
-                              )
-                            }));
-                          }
-                        }}
-                      />
-                      <Label
-                        htmlFor={`category-${category._id}`}
-                        className="text-sm text-gray-600 cursor-pointer">
+                <Select
+                  value={filters.category[0] || 'all'}
+                  onValueChange={value =>
+                    setFilters(prev => ({
+                      ...prev,
+                      category: value === 'all' ? [] : [value]
+                    }))
+                  }>
+                  <SelectTrigger className="h-11 rounded-xl border-border/50 bg-muted/40">
+                    <SelectValue placeholder="All categories" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All categories</SelectItem>
+                    {categories.map(category => (
+                      <SelectItem key={category._id} value={category._id}>
                         {category.name}
-                      </Label>
-                    </div>
-                  ))}
-                </div>
+                        {typeof category.count === 'number'
+                          ? ` (${category.count})`
+                          : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
-              {/* Salary Range */}
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
-                  Salary Range: ₱{filters.salaryRange[0].toLocaleString()} - ₱
+                <Label className="text-sm font-medium text-foreground">
+                  Salary Range: ₱{filters.salaryRange[0].toLocaleString()} – ₱
                   {filters.salaryRange[1].toLocaleString()}
+                  {filters.salaryRange[1] >= SALARY_MAX ? '+' : ''}
                 </Label>
                 <Slider
                   value={filters.salaryRange}
@@ -652,89 +661,120 @@ export function ModernJobsPage() {
                       salaryRange: value as [number, number]
                     }))
                   }
-                  max={200000}
+                  max={SALARY_MAX}
                   min={0}
                   step={5000}
-                  className="w-full"
+                  className="w-full pt-3"
                 />
               </div>
+            </div>
+          </div>
+        </div>
 
-              {/* Experience Level */}
-              <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
+        <div className="flex flex-col gap-8 lg:flex-row">
+          {/* Filters */}
+          <aside
+            className={`${
+              showFilters ? 'block' : 'hidden'
+            } lg:block lg:w-72 xl:w-80 lg:sticky lg:top-20 lg:self-start`}>
+            <div className="space-y-6 rounded-2xl border border-border/60 bg-card p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold text-foreground">
+                  Filters
+                </h3>
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="text-xs font-semibold text-primary hover:underline">
+                    Clear all
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <Label className="text-sm font-semibold text-foreground">
                   Experience Level
                 </Label>
-                <div className="space-y-2">
-                  {['Entry', 'Mid', 'Senior', 'Executive'].map(level => (
-                    <div key={level} className="flex items-center space-x-2">
+                <div className="space-y-2.5">
+                  {EXPERIENCE_LEVELS.map(({ label, value }) => (
+                    <div key={value} className="flex items-center space-x-2.5">
                       <Checkbox
-                        id={`exp-${level}`}
-                        checked={filters.experienceLevel.includes(level)}
+                        id={`exp-${value}`}
+                        checked={filters.experienceLevel.includes(value)}
                         onCheckedChange={checked => {
                           if (checked) {
                             setFilters(prev => ({
                               ...prev,
-                              experienceLevel: [...prev.experienceLevel, level]
+                              experienceLevel: [...prev.experienceLevel, value]
                             }));
                           } else {
                             setFilters(prev => ({
                               ...prev,
                               experienceLevel: prev.experienceLevel.filter(
-                                l => l !== level
+                                l => l !== value
                               )
                             }));
                           }
                         }}
                       />
                       <Label
-                        htmlFor={`exp-${level}`}
-                        className="text-sm text-gray-600 cursor-pointer">
-                        {level}
+                        htmlFor={`exp-${value}`}
+                        className="cursor-pointer text-sm font-normal text-muted-foreground">
+                        {label}
                       </Label>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Date Posted */}
-              <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
+              <hr className="border-border/70" />
+
+              <div className="space-y-3">
+                <Label className="text-sm font-semibold text-foreground">
                   Date Posted
                 </Label>
-                <Select
+                <RadioGroup
                   value={filters.datePosted || 'any'}
                   onValueChange={value =>
                     setFilters(prev => ({
                       ...prev,
-                      datePosted: value === 'any' ? '' : value
+                      datePosted: value
                     }))
-                  }>
-                  <SelectTrigger className="bg-white/60 backdrop-blur-sm border-white/50">
-                    <SelectValue placeholder="Any time" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="any">Any time</SelectItem>
-                    <SelectItem value="today">Today</SelectItem>
-                    <SelectItem value="week">This week</SelectItem>
-                    <SelectItem value="month">This month</SelectItem>
-                  </SelectContent>
-                </Select>
+                  }
+                  className="space-y-2.5">
+                  {[
+                    { label: 'Any time', value: 'any' },
+                    { label: 'Today', value: 'today' },
+                    { label: 'This week', value: 'week' },
+                    { label: 'This month', value: 'month' }
+                  ].map(option => (
+                    <div
+                      key={option.value}
+                      className="flex items-center space-x-2.5">
+                      <RadioGroupItem
+                        value={option.value}
+                        id={`date-${option.value}`}
+                      />
+                      <Label
+                        htmlFor={`date-${option.value}`}
+                        className="cursor-pointer text-sm font-normal text-muted-foreground">
+                        {option.label}
+                      </Label>
+                    </div>
+                  ))}
+                </RadioGroup>
               </div>
 
-              {/* Employment Type */}
-              <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
+              <hr className="border-border/70" />
+
+              <div className="space-y-3">
+                <Label className="text-sm font-semibold text-foreground">
                   Employment Type
                 </Label>
-                <div className="space-y-2">
-                  {[
-                    'Full-time',
-                    'Part-time',
-                    'Contract',
-                    'Temporary',
-                    'Internship'
-                  ].map(type => (
-                    <div key={type} className="flex items-center space-x-2">
+                <div className="space-y-2.5">
+                  {EMPLOYMENT_TYPES.map(type => (
+                    <div key={type} className="flex items-center space-x-2.5">
                       <Checkbox
                         id={`type-${type}`}
                         checked={filters.employmentType.includes(type)}
@@ -756,7 +796,7 @@ export function ModernJobsPage() {
                       />
                       <Label
                         htmlFor={`type-${type}`}
-                        className="text-sm text-gray-600 cursor-pointer">
+                        className="cursor-pointer text-sm font-normal text-muted-foreground">
                         {type}
                       </Label>
                     </div>
@@ -764,374 +804,333 @@ export function ModernJobsPage() {
                 </div>
               </div>
 
-              {/* Remote Work */}
-              <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
+              <hr className="border-border/70" />
+
+              <div className="space-y-3">
+                <Label className="text-sm font-semibold text-foreground">
                   Remote Work
                 </Label>
-                <Select
+                <RadioGroup
                   value={
-                    filters.isRemote === null
+                    filters.allowsRemote === null
                       ? 'any'
-                      : filters.isRemote.toString()
+                      : String(filters.allowsRemote)
                   }
                   onValueChange={value =>
                     setFilters(prev => ({
                       ...prev,
-                      isRemote: value === 'any' ? null : value === 'true'
+                      allowsRemote:
+                        value === 'any' ? null : value === 'true'
                     }))
-                  }>
-                  <SelectTrigger className="bg-white/60 backdrop-blur-sm border-white/50">
-                    <SelectValue placeholder="Any" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="any">Any</SelectItem>
-                    <SelectItem value="true">Remote only</SelectItem>
-                    <SelectItem value="false">On-site only</SelectItem>
-                  </SelectContent>
-                </Select>
+                  }
+                  className="space-y-2.5">
+                  {[
+                    { label: 'Any', value: 'any' },
+                    { label: 'Remote only', value: 'true' },
+                    { label: 'On-site only', value: 'false' }
+                  ].map(option => (
+                    <div
+                      key={option.value}
+                      className="flex items-center space-x-2.5">
+                      <RadioGroupItem
+                        value={option.value}
+                        id={`remote-${option.value}`}
+                      />
+                      <Label
+                        htmlFor={`remote-${option.value}`}
+                        className="cursor-pointer text-sm font-normal text-muted-foreground">
+                        {option.label}
+                      </Label>
+                    </div>
+                  ))}
+                </RadioGroup>
               </div>
             </div>
-          </div>
+          </aside>
 
-          {/* Right Column - Job Cards */}
-          <div className="flex-1">
-            {/* Personalization Section */}
-            {(recommendedJobs.length > 0 || recentlyViewed.length > 0) && (
-              <div className="mb-8 space-y-6">
-                {/* Recommended Jobs */}
-                {recommendedJobs.length > 0 && (
-                  <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-                    <CardHeader>
-                      <CardTitle className="flex items-center gap-2 text-gray-900">
-                        <Star className="h-5 w-5 text-yellow-500" />
-                        Recommended for You
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        {recommendedJobs.map(job => (
-                          <div
-                            key={job._id}
-                            className="p-4 rounded-xl border border-white/50 bg-white/40 backdrop-blur-sm hover:bg-white/60 transition-all duration-300 cursor-pointer"
-                            onClick={() => handleJobClick(job)}>
-                            <div className="flex items-start justify-between mb-2">
-                              <h4 className="font-semibold text-gray-900 text-sm truncate">
-                                {job.title}
-                              </h4>
-                              <div className="flex gap-1">
-                                {job.matchScore && (
-                                  <Badge className="text-xs bg-blue-100 text-blue-700">
-                                    {job.matchScore}% match
-                                  </Badge>
-                                )}
-                                {isJobApplied(job._id) ? (
-                                  <Badge className="text-xs bg-green-100 text-green-700">
-                                    Applied
-                                  </Badge>
-                                ) : (
-                                  <Badge className="text-xs bg-yellow-100 text-yellow-700">
-                                    Recommended
-                                  </Badge>
-                                )}
-                              </div>
-                            </div>
-                            <p className="text-xs text-gray-600 mb-2">
-                              {job.companyId?.name}
-                            </p>
-                            <div className="flex items-center gap-1 text-xs text-gray-500">
-                              <MapPin className="h-3 w-3" />
-                              {job.location}
-                            </div>
-                          </div>
-                        ))}
+          {/* Results */}
+          <div className="min-w-0 flex-1">
+            {recommendedJobs.length > 0 && (
+              <div className="mb-8">
+                <h2 className="mb-4 flex items-center gap-2 font-display text-lg font-bold text-foreground">
+                  <Star className="h-5 w-5 fill-amber-400 text-amber-400" />
+                  Recommended for You
+                </h2>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {recommendedJobs.map(job => (
+                    <button
+                      key={job._id}
+                      type="button"
+                      onClick={() => handleJobClick(job)}
+                      className="group flex items-center gap-3 rounded-xl border border-border/60 bg-card p-4 text-left shadow-sm transition hover:border-primary/40 hover:shadow-md">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
+                        {job.companyId?.logo ? (
+                          <img
+                            src={getUploadUrl(job.companyId.logo)}
+                            alt={job.companyId.name}
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <Building className="h-5 w-5 text-muted-foreground" />
+                        )}
                       </div>
-                    </CardContent>
-                  </Card>
-                )}
-
-                {/* Recently Viewed */}
-                {/* {recentlyViewed.length > 0 && (
-                  <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-                    <CardHeader>
-                      <CardTitle className="flex items-center gap-2 text-gray-900">
-                        <Eye className="h-5 w-5 text-blue-500" />
-                        Recently Viewed
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        {recentlyViewed.map(job => (
-                          <div
-                            key={job._id}
-                            className="p-4 rounded-xl border border-white/50 bg-white/40 backdrop-blur-sm hover:bg-white/60 transition-all duration-300 cursor-pointer"
-                            onClick={() => handleJobClick(job)}>
-                            <div className="flex items-start justify-between mb-2">
-                              <h4 className="font-semibold text-gray-900 text-sm truncate">
-                                {job.title}
-                              </h4>
-                              <Badge className="text-xs bg-blue-100 text-blue-700">
-                                Viewed
-                              </Badge>
-                            </div>
-                            <p className="text-xs text-gray-600 mb-2">
-                              {job.companyId?.name}
-                            </p>
-                            <div className="flex items-center gap-1 text-xs text-gray-500">
-                              <MapPin className="h-3 w-3" />
-                              {job.location}
-                            </div>
-                          </div>
-                        ))}
+                      <div className="min-w-0 flex-1">
+                        <h4 className="truncate text-sm font-semibold text-foreground group-hover:text-primary">
+                          {job.title}
+                        </h4>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {job.companyId?.name}
+                        </p>
                       </div>
-                    </CardContent>
-                  </Card>
-                )} */}
+                      {typeof job.matchScore === 'number' && (
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-900 text-teal-200">
+                          <span className="text-[10px] font-bold">
+                            {Math.round(job.matchScore)}%
+                          </span>
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
-            {/* Job Cards */}
-            <div className="space-y-6">
-              {/* Results Header */}
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-2xl font-semibold text-gray-900">
-                    {searchParams.get('company')
-                      ? 'Company Jobs'
-                      : `${filteredJobs.length} Jobs Found`}
-                  </h2>
-                  <p className="text-gray-600">
-                    {searchParams.get('company') && jobs.length > 0 && (
-                      <span className="text-blue-600 font-medium">
-                        Showing jobs from {jobs[0].companyId?.name}
-                      </span>
-                    )}
-                    {filters.search &&
-                      !searchParams.get('company') &&
-                      `Searching for "${filters.search}"`}
+            <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="font-display text-xl font-bold text-foreground">
+                  {searchParams.get('company') ? 'Company Jobs' : 'All Jobs'}
+                  <span className="ml-2 text-base font-semibold text-muted-foreground">
+                    ({totalJobs.toLocaleString()})
+                  </span>
+                </h2>
+                {searchParams.get('company') && jobs.length > 0 && (
+                  <p className="text-sm text-primary">
+                    Showing jobs from {jobs[0].companyId?.name}
                   </p>
-                </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Select
+                  value={filters.sort}
+                  onValueChange={value =>
+                    setFilters(prev => ({ ...prev, sort: value }))
+                  }>
+                  <SelectTrigger className="h-9 w-[200px] rounded-lg border-border/50 bg-card text-sm">
+                    <SelectValue placeholder="Sort by" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="-postedDate">Newest first</SelectItem>
+                    <SelectItem value="postedDate">Oldest first</SelectItem>
+                    <SelectItem value="-salaryMax">
+                      Salary (high to low)
+                    </SelectItem>
+                    <SelectItem value="salaryMin">
+                      Salary (low to high)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => window.location.reload()}
-                  className="bg-white/60 backdrop-blur-sm border-white/50">
-                  <RefreshCw className="h-4 w-4 mr-2" />
-                  Refresh
+                  className="rounded-lg"
+                  onClick={() => {
+                    setLoading(true);
+                    jobAPI
+                      .getJobs(buildJobQuery(page))
+                      .then(jobsRes => {
+                        const jobsData = jobsRes.jobs || jobsRes;
+                        setJobs(jobsData);
+                        setFilteredJobs(jobsData);
+                        setTotalJobs(jobsRes.total ?? jobsData.length);
+                        setTotalPages(
+                          Math.max(
+                            1,
+                            Number(jobsRes.totalPages) ||
+                              Math.ceil(
+                                (jobsRes.total ?? jobsData.length) / PAGE_SIZE
+                              ) ||
+                              1
+                          )
+                        );
+                      })
+                      .catch(() => toast.error('Failed to refresh jobs'))
+                      .finally(() => setLoading(false));
+                  }}>
+                  <RefreshCw className="h-4 w-4" />
                 </Button>
               </div>
+            </div>
 
-              {/* Job Cards Grid */}
-              {loading ? (
-                <div className="flex items-center justify-center py-12">
-                  <div className="flex flex-col items-center gap-4">
-                    <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-                    <p className="text-gray-600">Loading jobs...</p>
-                  </div>
-                </div>
-              ) : filteredJobs.length === 0 ? (
-                <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg">
-                  <CardContent className="py-12 text-center">
-                    <Briefcase className="h-12 w-12 mx-auto mb-4 text-gray-300" />
-                    <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                      No jobs found
-                    </h3>
-                    <p className="text-gray-600 mb-4">
-                      Try adjusting your filters or search terms
-                    </p>
-                    <Button onClick={clearFilters} variant="outline">
-                      Clear Filters
-                    </Button>
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="grid gap-6">
-                  <AnimatePresence>
-                    {filteredJobs.map((job, index) => (
-                      <motion.div
-                        key={job._id}
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -20 }}
-                        transition={{ duration: 0.3, delay: index * 0.1 }}
-                        className="group">
-                        <Card className="bg-white/80 backdrop-blur-xl border border-white/50 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
-                          <CardContent className="p-6">
-                            <div className="flex items-start justify-between mb-4">
-                              <div className="flex items-start gap-4 flex-1">
-                                {/* Company Logo */}
-                                <div className="flex-shrink-0">
-                                  <div className="w-16 h-16 rounded-xl bg-gray-100 flex items-center justify-center overflow-hidden">
-                                    {job.companyId?.logo ? (
-                                      <img
-                                        src={job.companyId.logo}
-                                        alt={job.companyId.name}
-                                        className="w-full h-full object-contain"
-                                      />
-                                    ) : (
-                                      <Building className="h-8 w-8 text-gray-400" />
-                                    )}
-                                  </div>
-                                </div>
+            {loading ? (
+              <div className="space-y-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-44 animate-pulse rounded-2xl bg-muted/70"
+                  />
+                ))}
+              </div>
+            ) : filteredJobs.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card py-16 text-center">
+                <Briefcase className="mb-4 h-12 w-12 text-muted-foreground/40" />
+                <h3 className="mb-2 text-lg font-semibold text-foreground">
+                  No jobs found
+                </h3>
+                <p className="mb-4 max-w-sm text-sm text-muted-foreground">
+                  Try adjusting your filters or search terms. New postings appear
+                  here as employers publish them.
+                </p>
+                <Button onClick={clearFilters} variant="outline" size="sm">
+                  Clear Filters
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <AnimatePresence>
+                  {filteredJobs.map((job, index) => (
+                    <motion.article
+                      key={job._id}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.2, delay: Math.min(index * 0.03, 0.2) }}
+                      className={`group overflow-hidden rounded-2xl border border-border/60 bg-card shadow-sm transition hover:border-primary/30 hover:shadow-md ${
+                        job.isFeatured ? 'border-l-4 border-l-primary' : ''
+                      }`}>
+                      <div className="p-5 md:p-6">
+                        <div className="flex items-start gap-4">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/50 bg-muted">
+                            {job.companyId?.logo ? (
+                              <img
+                                src={getUploadUrl(job.companyId.logo)}
+                                alt={job.companyId.name}
+                                className="h-full w-full object-contain"
+                              />
+                            ) : (
+                              <Building className="h-6 w-6 text-muted-foreground" />
+                            )}
+                          </div>
 
-                                {/* Job Info */}
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-start justify-between mb-2">
-                                    <div>
-                                      <h3 className="text-xl font-semibold text-gray-900 group-hover:text-blue-600 transition-colors mb-1">
-                                        {job.title}
-                                      </h3>
-                                      <p className="text-gray-600 font-medium">
-                                        {job.companyId?.name}
-                                      </p>
-                                    </div>
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      {(job.companyId?.isGovernment ||
-                                        job.category
-                                          ?.toLowerCase()
-                                          .includes('government') ||
-                                        job.categoryId?.name
-                                          ?.toLowerCase()
-                                          .includes('government')) && (
-                                        <Badge className="bg-blue-100 text-blue-700 border border-blue-300">
-                                          <Award className="h-3 w-3 mr-1" />
-                                          Government
-                                        </Badge>
-                                      )}
-                                      {isJobApplied(job._id) && (
-                                        <Badge className="bg-green-100 text-green-700">
-                                          Applied
-                                        </Badge>
-                                      )}
-                                      {job.isFeatured && (
-                                        <Badge className="bg-yellow-100 text-yellow-700">
-                                          <Star className="h-3 w-3 mr-1" />
-                                          Featured
-                                        </Badge>
-                                      )}
-                                      {job.isUrgent && (
-                                        <Badge className="bg-red-100 text-red-700">
-                                          Urgent
-                                        </Badge>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Job Details */}
-                                  <div className="flex flex-wrap items-center gap-4 text-sm text-gray-600 mb-3">
-                                    <div className="flex items-center gap-1">
-                                      <MapPin className="h-4 w-4" />
-                                      {job.location}
-                                    </div>
-                                    {job.isRemote && (
-                                      <Badge
-                                        variant="outline"
-                                        className="text-xs">
-                                        Remote
-                                      </Badge>
-                                    )}
-                                    <div className="flex items-center gap-1">
-                                      <Briefcase className="h-4 w-4" />
-                                      {job.employmentType}
-                                    </div>
-                                    <div className="flex items-center gap-1">
-                                      <Clock className="h-4 w-4" />
-                                      {getTimeAgo(job.postedDate)}
-                                    </div>
-                                    {job.applicationCount && (
-                                      <div className="flex items-center gap-1">
-                                        <Users className="h-4 w-4" />
-                                        {job.applicationCount} applicants
-                                      </div>
-                                    )}
-                                  </div>
-
-                                  {/* Salary */}
-                                  <div className="flex items-center gap-1 text-sm font-medium text-green-600 mb-3">
-                                    <PhilippinePeso className="h-4 w-4" />
-                                    {formatSalary(job)}
-                                  </div>
-
-                                  {/* Description */}
-                                  <p className="text-gray-600 text-sm line-clamp-2 mb-4">
-                                    {job.description}
-                                  </p>
-
-                                  {/* Skills */}
-                                  {job.skills && job.skills.length > 0 && (
-                                    <div className="flex flex-wrap gap-2 mb-4">
-                                      {job.skills
-                                        .slice(0, 3)
-                                        .map((skill, idx) => (
-                                          <Badge
-                                            key={idx}
-                                            variant="outline"
-                                            className="text-xs bg-blue-50 text-blue-700 border-blue-200">
-                                            {skill}
-                                          </Badge>
-                                        ))}
-                                      {job.skills.length > 3 && (
-                                        <Badge
-                                          variant="outline"
-                                          className="text-xs">
-                                          +{job.skills.length - 3} more
-                                        </Badge>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <h3 className="font-display text-base font-bold text-foreground transition-colors group-hover:text-primary md:text-lg">
+                                  {job.title}
+                                </h3>
+                                <p className="text-sm text-muted-foreground">
+                                  {job.companyId?.name}
+                                  {job.experienceLevel
+                                    ? ` · ${job.experienceLevel}`
+                                    : ''}
+                                </p>
                               </div>
-
-                              {/* Actions */}
-                              <div className="flex flex-col gap-2 ml-4">
-                                {/* <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => handleSaveJob(job._id)}
-                                  className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80">
-                                  {savedJobs.includes(job._id) ? (
-                                    <BookmarkCheck className="h-4 w-4 text-blue-600" />
-                                  ) : (
-                                    <Bookmark className="h-4 w-4" />
-                                  )}
-                                </Button> */}
-                                <Button
-                                  size="sm"
-                                  className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-                                  onClick={() => handleJobClick(job)}>
-                                  {isJobApplied(job._id)
-                                    ? 'View Application'
-                                    : 'View Details'}
-                                </Button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isJobApplied(job._id) && (
+                                  <Badge className="bg-secondary text-secondary-foreground text-[10px] uppercase tracking-wide">
+                                    Applied
+                                  </Badge>
+                                )}
+                                {isGovernmentJob(job) && (
+                                  <Badge className="bg-teal-900 text-teal-100 text-[10px] uppercase tracking-wide">
+                                    Government
+                                  </Badge>
+                                )}
+                                {job.isUrgent && (
+                                  <Badge
+                                    variant="destructive"
+                                    className="text-[10px] uppercase tracking-wide">
+                                    Urgent
+                                  </Badge>
+                                )}
+                                {job.isFeatured && (
+                                  <Badge className="bg-primary text-primary-foreground text-[10px] uppercase tracking-wide">
+                                    Featured
+                                  </Badge>
+                                )}
+                                {isJobRemote(job) && (
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[10px] uppercase tracking-wide">
+                                    Remote
+                                  </Badge>
+                                )}
                               </div>
                             </div>
-                          </CardContent>
-                        </Card>
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
 
-                  {/* Load More Trigger */}
-                  {hasMore && (
-                    <div ref={loadMoreRef} className="flex justify-center py-8">
-                      {loadingMore ? (
-                        <div className="flex items-center gap-2 text-gray-600">
-                          <Loader2 className="h-5 w-5 animate-spin" />
-                          Loading more jobs...
+                            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
+                              <span className="flex items-center gap-1">
+                                <MapPin className="h-3.5 w-3.5" />
+                                {job.location}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <Briefcase className="h-3.5 w-3.5" />
+                                {job.employmentType}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <Clock className="h-3.5 w-3.5" />
+                                {getTimeAgo(job.postedDate)}
+                              </span>
+                              <span className="flex items-center gap-1 font-semibold text-primary">
+                                <PhilippinePeso className="h-3.5 w-3.5" />
+                                {formatSalary(job)}
+                              </span>
+                            </div>
+
+                            <p className="mb-3 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                              {job.description}
+                            </p>
+
+                            {(job.skills?.length || job.categoryId?.name) && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {job.categoryId?.name && (
+                                  <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                                    {job.categoryId.name}
+                                  </span>
+                                )}
+                                {job.skills?.slice(0, 4).map((skill, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                                    {skill}
+                                  </span>
+                                ))}
+                                {(job.skills?.length || 0) > 4 && (
+                                  <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                                    +{(job.skills?.length || 0) - 4}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      ) : (
+                      </div>
+
+                      <div className="flex items-center justify-end border-t border-border/50 px-5 py-3 md:px-6">
                         <Button
-                          variant="outline"
-                          onClick={loadMoreJobs}
-                          className="bg-white/60 backdrop-blur-sm border-white/50">
-                          Load More Jobs
+                          size="sm"
+                          variant={
+                            isJobApplied(job._id) ? 'outline' : 'default'
+                          }
+                          className="rounded-lg px-5"
+                          onClick={() => handleJobClick(job)}>
+                          {isJobApplied(job._id)
+                            ? 'View Application'
+                            : 'View Details'}
                         </Button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                      </div>
+                    </motion.article>
+                  ))}
+                </AnimatePresence>
+
+                <PaginationControls
+                  page={page}
+                  totalPages={totalPages}
+                  onPageChange={goToPage}
+                  loading={pageLoading}
+                  className="mt-6"
+                />
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1143,377 +1142,263 @@ export function ModernJobsPage() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+            onClick={closeJobDetails}>
             <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white/95 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/50 w-full max-w-4xl max-h-[90vh] overflow-hidden">
-              {/* Header */}
-              <div className="relative bg-gradient-to-r from-blue-600 to-blue-700 p-6 text-white">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={closeJobDetails}
-                  className="absolute top-2 right-2 z-10 text-white hover:bg-white/20">
-                  <X className="h-5 w-5" />
-                </Button>
-
-                <div className="flex items-start gap-4 pr-12">
-                  <div className="w-16 h-16 rounded-xl bg-white/20 flex items-center justify-center overflow-hidden">
-                    {selectedJob.companyId?.logo ? (
-                      <img
-                        src={selectedJob.companyId.logo}
-                        alt={selectedJob.companyId.name}
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <Building className="h-8 w-8 text-white" />
-                    )}
-                  </div>
-
-                  <div className="flex-1">
-                    <h1 className="text-2xl font-bold mb-2">
-                      {selectedJob.title}
-                    </h1>
-                    <p className="text-blue-100 text-lg mb-3">
-                      {selectedJob.companyId?.name}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-4 text-sm">
-                      <div className="flex items-center gap-1">
-                        <MapPin className="h-4 w-4" />
-                        {selectedJob.location}
-                      </div>
-                      {selectedJob.isRemote && (
-                        <Badge className="bg-white/20 text-white border-white/30">
-                          Remote
-                        </Badge>
-                      )}
-                      <div className="flex items-center gap-1">
-                        <Briefcase className="h-4 w-4" />
-                        {selectedJob.employmentType}
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <Clock className="h-4 w-4" />
-                        {getTimeAgo(selectedJob.postedDate)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* <div className="flex flex-col gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleSaveJob(selectedJob._id)}
-                      className="bg-white/20 border-white/30 text-white hover:bg-white/30">
-                      {savedJobs.includes(selectedJob._id) ? (
-                        <BookmarkCheck className="h-4 w-4" />
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 16 }}
+              transition={{ duration: 0.2 }}
+              onClick={e => e.stopPropagation()}
+              className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl border border-border/60 bg-card shadow-2xl sm:rounded-2xl">
+              {/* Compact header */}
+              <div className="shrink-0 border-b border-border/60 px-5 pb-5 pt-5 sm:px-7">
+                <div className="mb-4 flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3.5">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-muted">
+                      {selectedJob.companyId?.logo ? (
+                        <img
+                          src={getUploadUrl(selectedJob.companyId.logo)}
+                          alt={selectedJob.companyId.name}
+                          className="h-full w-full object-contain"
+                        />
                       ) : (
-                        <Bookmark className="h-4 w-4" />
+                        <Building className="h-6 w-6 text-muted-foreground" />
                       )}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        if (navigator.share) {
-                          navigator
-                            .share({
-                              title: selectedJob.title,
-                              text: `Check out this job: ${selectedJob.title} at ${selectedJob.companyId?.name}`,
-                              url: window.location.href
-                            })
-                            .catch(err => console.log('Error sharing:', err));
-                        } else {
-                          navigator.clipboard.writeText(window.location.href);
-                          toast.success('Link copied to clipboard!');
-                        }
-                      }}
-                      className="bg-white/20 border-white/30 text-white hover:bg-white/30">
-                      <Share2 className="h-4 w-4" />
-                    </Button>
-                  </div> */}
-                </div>
-              </div>
-
-              {/* Content */}
-              <div className="overflow-y-auto max-h-[calc(90vh-200px)] p-6 space-y-6">
-                {/* Salary & Match Score */}
-                <div className="flex items-center justify-between p-4 bg-green-50 rounded-xl border border-green-200">
-                  <div className="flex items-center gap-2">
-                    <PhilippinePeso className="h-5 w-5 text-green-600" />
-                    <span className="font-semibold text-green-800">
-                      {formatSalary(selectedJob)}
-                    </span>
-                  </div>
-                  <div className="flex gap-2">
-                    {selectedJob.matchScore && (
-                      <Badge className="bg-blue-100 text-blue-700">
-                        {selectedJob.matchScore}% Match
-                      </Badge>
-                    )}
-                    {isJobApplied(selectedJob._id) && (
-                      <Badge className="bg-green-100 text-green-700">
-                        Applied
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-
-                {/* Job Description */}
-                <div>
-                  <h2 className="text-xl font-semibold text-gray-900 mb-3">
-                    Job Description
-                  </h2>
-                  <div className="prose prose-gray max-w-none">
-                    <p className="text-gray-700 leading-relaxed whitespace-pre-wrap">
-                      {selectedJob.description}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Requirements */}
-                {selectedJob.requirements && (
-                  <div>
-                    <h2 className="text-xl font-semibold text-gray-900 mb-3">
-                      Requirements
-                    </h2>
-                    <div className="prose prose-gray max-w-none">
-                      <p className="text-gray-700 leading-relaxed whitespace-pre-wrap">
-                        {selectedJob.requirements}
+                    </div>
+                    <div className="min-w-0 pt-0.5">
+                      <h1 className="font-display text-xl font-bold leading-snug tracking-tight text-foreground sm:text-2xl">
+                        {selectedJob.title}
+                      </h1>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {selectedJob.companyId?.name}
                       </p>
                     </div>
                   </div>
-                )}
-
-                {/* Skills */}
-                {selectedJob.skills && selectedJob.skills.length > 0 && (
-                  <div>
-                    <h2 className="text-xl font-semibold text-gray-900 mb-3">
-                      Required Skills
-                    </h2>
-                    <div className="flex flex-wrap gap-2">
-                      {selectedJob.skills.map((skill, idx) => (
-                        <Badge
-                          key={idx}
-                          variant="outline"
-                          className="bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100">
-                          {skill}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Civil Service Eligibility - for Government Jobs */}
-                {(selectedJob.companyId?.isGovernment ||
-                  selectedJob.category?.toLowerCase().includes('government') ||
-                  selectedJob.categoryId?.name
-                    ?.toLowerCase()
-                    .includes('government')) && (
-                  <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-6 border-2 border-blue-200">
-                    <div className="flex items-start gap-3 mb-4">
-                      <div className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center">
-                        <Award className="h-5 w-5 text-white" />
-                      </div>
-                      <div className="flex-1">
-                        <h2 className="text-xl font-semibold text-gray-900 mb-1">
-                          Civil Service Eligibility Required
-                        </h2>
-                        <p className="text-sm text-gray-600">
-                          This is a government position requiring valid Civil
-                          Service eligibility
-                        </p>
-                      </div>
-                    </div>
-
-                    {selectedJob.civilServiceEligibility &&
-                    selectedJob.civilServiceEligibility.length > 0 ? (
-                      <div className="space-y-2">
-                        <p className="text-sm font-medium text-gray-700 mb-2">
-                          Accepted Eligibilities:
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {selectedJob.civilServiceEligibility.map(
-                            (eligibility, idx) => (
-                              <Badge
-                                key={idx}
-                                className="bg-blue-600 text-white hover:bg-blue-700">
-                                <CheckCircle className="h-3 w-3 mr-1" />
-                                {eligibility}
-                              </Badge>
-                            )
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      selectedJob.eligibility && (
-                        <div className="bg-white/60 rounded-lg p-4">
-                          <p className="text-sm text-gray-700">
-                            <strong>Required:</strong> {selectedJob.eligibility}
-                          </p>
-                        </div>
-                      )
-                    )}
-
-                    {!selectedJob.civilServiceEligibility &&
-                      !selectedJob.eligibility && (
-                        <div className="space-y-2">
-                          <p className="text-sm font-medium text-gray-700 mb-2">
-                            Common Eligibilities Accepted:
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            <Badge className="bg-blue-600 text-white">
-                              <CheckCircle className="h-3 w-3 mr-1" />
-                              RA 1080 (Board/Bar Passer)
-                            </Badge>
-                            <Badge className="bg-blue-600 text-white">
-                              <CheckCircle className="h-3 w-3 mr-1" />
-                              CS Professional
-                            </Badge>
-                            <Badge className="bg-blue-600 text-white">
-                              <CheckCircle className="h-3 w-3 mr-1" />
-                              CS Sub-Professional
-                            </Badge>
-                          </div>
-                          <p className="text-xs text-gray-600 mt-3">
-                            Note: Specific eligibility requirements will be
-                            verified during application
-                          </p>
-                        </div>
-                      )}
-                  </div>
-                )}
-
-                {/* Company Overview */}
-                <div className="bg-gray-50 rounded-xl p-4">
-                  <h2 className="text-xl font-semibold text-gray-900 mb-3">
-                    About {selectedJob.companyId?.name}
-                  </h2>
-                  <p className="text-gray-600 mb-4">
-                    Learn more about this company and their culture.
-                  </p>
                   <Button
-                    variant="outline"
-                    className="bg-white/60 backdrop-blur-sm border-white/50">
-                    <ExternalLink className="h-4 w-4 mr-2" />
-                    View Company Profile
+                    variant="ghost"
+                    size="icon"
+                    onClick={closeJobDetails}
+                    className="h-9 w-9 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+                    <X className="h-5 w-5" />
                   </Button>
                 </div>
 
-                {/* Similar Jobs */}
-                <div>
-                  <h2 className="text-xl font-semibold text-gray-900 mb-3">
-                    Similar Jobs
-                  </h2>
-                  {loadingSimilar ? (
-                    <div className="flex items-center justify-center py-8">
-                      <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
-                    </div>
-                  ) : similarJobs.length > 0 ? (
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {similarJobs.map(job => (
-                        <div
-                          key={job._id}
-                          className="p-4 rounded-xl border border-white/50 bg-white/40 backdrop-blur-sm hover:bg-white/60 transition-all duration-300 cursor-pointer"
-                          onClick={() => {
-                            setSelectedJob(job);
-                            handleViewJob(job);
-                          }}>
-                          <div className="flex items-start gap-3">
-                            <div className="w-12 h-12 rounded-lg bg-gray-100 flex items-center justify-center overflow-hidden">
-                              {job.companyId?.logo ? (
-                                <img
-                                  src={job.companyId.logo}
-                                  alt={job.companyId.name}
-                                  className="w-full h-full object-contain"
-                                />
-                              ) : (
-                                <Building className="h-6 w-6 text-gray-400" />
-                              )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <h4 className="font-semibold text-gray-900 text-sm truncate">
-                                {job.title}
-                              </h4>
-                              <p className="text-xs text-gray-600 mb-1">
-                                {job.companyId?.name}
-                              </p>
-                              <div className="flex items-center gap-1 text-xs text-gray-500">
-                                <MapPin className="h-3 w-3" />
-                                {job.location}
-                              </div>
-                              <div className="flex gap-1 mt-1">
-                                {job.matchScore && (
-                                  <Badge className="text-xs bg-blue-100 text-blue-700">
-                                    {job.matchScore}% match
-                                  </Badge>
-                                )}
-                                {isJobApplied(job._id) && (
-                                  <Badge className="text-xs bg-green-100 text-green-700">
-                                    Applied
-                                  </Badge>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-gray-500 text-center py-4">
-                      No similar jobs found
-                    </p>
+                {/* Key facts — balanced chips, no loud banner */}
+                <div className="flex flex-wrap gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1.5 text-sm font-semibold text-primary">
+                    <PhilippinePeso className="h-3.5 w-3.5" />
+                    {formatSalary(selectedJob)}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                    <MapPin className="h-3.5 w-3.5" />
+                    {selectedJob.location}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                    <Briefcase className="h-3.5 w-3.5" />
+                    {selectedJob.employmentType}
+                  </span>
+                  {selectedJob.experienceLevel && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                      <Users className="h-3.5 w-3.5" />
+                      {selectedJob.experienceLevel}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                    <Clock className="h-3.5 w-3.5" />
+                    {getTimeAgo(selectedJob.postedDate)}
+                  </span>
+                  {selectedJob.allowsRemote && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                      <Globe className="h-3.5 w-3.5" />
+                      Remote
+                    </span>
+                  )}
+                  {isGovernmentJob(selectedJob) && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-900/10 px-3 py-1.5 text-sm font-medium text-teal-800">
+                      Government
+                    </span>
+                  )}
+                  {typeof selectedJob.matchScore === 'number' && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-800">
+                      {Math.round(selectedJob.matchScore)}% match
+                    </span>
+                  )}
+                  {isJobApplied(selectedJob._id) && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-700">
+                      Applied
+                    </span>
                   )}
                 </div>
               </div>
 
-              {/* Sticky Apply Button */}
-              <div className="sticky bottom-0 bg-white/95 backdrop-blur-xl border-t border-white/50 p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="text-sm text-gray-600">
-                      <span className="font-medium">
-                        {formatSalary(selectedJob)}
-                      </span>
-                      <span className="text-gray-500 ml-2">
-                        • {selectedJob.employmentType}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {/* <Button
-                      variant="outline"
-                      onClick={() => handleSaveJob(selectedJob._id)}
-                      className="bg-white/60 backdrop-blur-sm border-white/50">
-                      {savedJobs.includes(selectedJob._id) ? (
-                        <>
-                          <BookmarkCheck className="h-4 w-4 mr-2" />
-                          Saved
-                        </>
+              {/* Scrollable body */}
+              <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-7">
+                <div className="space-y-8">
+                  <section>
+                    <h2 className="mb-2.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                      Job Description
+                    </h2>
+                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">
+                      {selectedJob.description}
+                    </p>
+                  </section>
+
+                  {selectedJob.requirements && (
+                    <section>
+                      <h2 className="mb-2.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                        Requirements
+                      </h2>
+                      <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">
+                        {selectedJob.requirements}
+                      </p>
+                    </section>
+                  )}
+
+                  {selectedJob.skills && selectedJob.skills.length > 0 && (
+                    <section>
+                      <h2 className="mb-3 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                        Skills
+                      </h2>
+                      <div className="flex flex-wrap gap-2">
+                        {selectedJob.skills.map((skill, idx) => (
+                          <span
+                            key={idx}
+                            className="rounded-full bg-muted px-3 py-1.5 text-sm text-foreground/80">
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {isGovernmentJob(selectedJob) && (
+                      <section className="rounded-xl border border-border/60 bg-muted/40 p-4">
+                        <div className="mb-2 flex items-center gap-2">
+                          <Award className="h-4 w-4 text-primary" />
+                          <h2 className="font-display text-sm font-bold text-foreground">
+                            Civil Service Eligibility
+                          </h2>
+                        </div>
+                        {selectedJob.eligibility &&
+                        selectedJob.eligibility.length > 0 ? (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {selectedJob.eligibility.map((item, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1 text-sm text-foreground/80 ring-1 ring-border/60">
+                                <CheckCircle className="h-3 w-3 text-primary" />
+                                {item}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-sm leading-relaxed text-muted-foreground">
+                            Government roles may require valid Civil Service
+                            eligibility. Requirements are verified during
+                            application.
+                          </p>
+                        )}
+                      </section>
+                    )}
+
+                  {selectedJob.companyId?._id && (
+                    <section className="flex flex-col gap-3 rounded-xl border border-border/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <h2 className="font-display text-sm font-bold text-foreground">
+                          {selectedJob.companyId.name}
+                        </h2>
+                        <p className="mt-0.5 text-sm text-muted-foreground">
+                          View more openings from this employer
+                        </p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 rounded-lg"
+                        onClick={() => {
+                          closeJobDetails();
+                          router.push(
+                            `${basePath}?company=${selectedJob.companyId!._id}`
+                          );
+                        }}>
+                        <ExternalLink className="mr-2 h-3.5 w-3.5" />
+                        View company jobs
+                      </Button>
+                    </section>
+                  )}
+
+                  {(loadingSimilar || similarJobs.length > 0) && (
+                    <section>
+                      <h2 className="mb-3 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                        Similar Jobs
+                      </h2>
+                      {loadingSimilar ? (
+                        <div className="flex items-center justify-center py-6">
+                          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                        </div>
                       ) : (
-                        <>
-                          <Bookmark className="h-4 w-4 mr-2" />
-                          Save Job
-                        </>
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          {similarJobs.map(job => (
+                            <button
+                              key={job._id}
+                              type="button"
+                              className="flex items-start gap-3 rounded-xl border border-border/50 bg-background p-3 text-left transition hover:border-primary/30 hover:bg-muted/40"
+                              onClick={() => {
+                                setSelectedJob(job);
+                                handleViewJob(job);
+                              }}>
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
+                                {job.companyId?.logo ? (
+                                  <img
+                                    src={getUploadUrl(job.companyId.logo)}
+                                    alt={job.companyId.name}
+                                    className="h-full w-full object-contain"
+                                  />
+                                ) : (
+                                  <Building className="h-4 w-4 text-muted-foreground" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-foreground">
+                                  {job.title}
+                                </p>
+                                <p className="truncate text-xs text-muted-foreground">
+                                  {job.companyId?.name}
+                                </p>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
                       )}
-                    </Button> */}
-                    <Button
-                      size="lg"
-                      onClick={() => handleApplyNow(selectedJob)}
-                      disabled={isJobApplied(selectedJob._id)}
-                      className={`shadow-lg px-8 ${
-                        isJobApplied(selectedJob._id)
-                          ? 'bg-gray-400 cursor-not-allowed'
-                          : 'bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800'
-                      }`}>
-                      <CheckCircle className="h-5 w-5 mr-2" />
-                      {isJobApplied(selectedJob._id)
-                        ? 'Already Applied'
-                        : 'Apply Now'}
-                    </Button>
-                  </div>
+                    </section>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer CTA */}
+              <div className="shrink-0 border-t border-border/60 bg-card px-5 py-4 sm:px-7">
+                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-center text-sm text-muted-foreground sm:text-left">
+                    {selectedJob.categoryId?.name
+                      ? selectedJob.categoryId.name
+                      : 'Open position'}
+                    {selectedJob.isUrgent ? ' · Urgent hire' : ''}
+                  </p>
+                  <Button
+                    size="lg"
+                    onClick={() => handleApplyNow(selectedJob)}
+                    disabled={isJobApplied(selectedJob._id)}
+                    className="h-11 w-full rounded-xl px-8 sm:w-auto">
+                    {isJobApplied(selectedJob._id) ? (
+                      <>
+                        <CheckCircle className="mr-2 h-4 w-4" />
+                        Already Applied
+                      </>
+                    ) : (
+                      'Apply Now'
+                    )}
+                  </Button>
                 </div>
               </div>
             </motion.div>

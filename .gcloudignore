@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+.env.local
+.env.ngrok.local
+node_modules
+.next

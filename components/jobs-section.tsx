@@ -68,8 +68,16 @@ export function JobsSection({
         companyAPI.getCompanies(),
         categoryAPI.getCategories()
       ]);
-      setCompanies(companyRes.companies || companyRes);
-      setCategories(categoryRes.categories || categoryRes);
+      setCompanies(
+        Array.isArray(companyRes)
+          ? companyRes
+          : companyRes.companies || companyRes.data || []
+      );
+      setCategories(
+        Array.isArray(categoryRes)
+          ? categoryRes
+          : categoryRes.categories || categoryRes.data || []
+      );
     }
     if (showFilters) fetchCompaniesAndCategories();
   }, [showFilters]);
@@ -167,18 +175,18 @@ export function JobsSection({
     <section className="relative py-16 md:py-24 bg-gradient-to-b from-white to-gray-50 overflow-hidden">
       {/* Background Blobs */}
       <div className="absolute inset-0 overflow-hidden">
-        <div className="absolute top-20 left-10 w-72 h-72 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
+        <div className="absolute top-20 left-10 w-72 h-72 bg-primary/10 rounded-full blur-3xl animate-float"></div>
         <div
-          className="absolute top-40 right-20 w-96 h-96 bg-purple-300/15 rounded-full blur-3xl animate-float"
+          className="absolute top-40 right-20 w-96 h-96 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '2s' }}></div>
         <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+          className="absolute bottom-20 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '4s' }}></div>
         <div
-          className="absolute bottom-40 right-1/3 w-64 h-64 bg-green-300/15 rounded-full blur-3xl animate-float"
+          className="absolute bottom-40 right-1/3 w-64 h-64 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '1s' }}></div>
         <div
-          className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-56 h-56 bg-yellow-300/10 rounded-full blur-3xl animate-float"
+          className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-56 h-56 bg-accent/10 rounded-full blur-3xl animate-float"
           style={{ animationDelay: '3s' }}></div>
       </div>
 
@@ -186,7 +194,7 @@ export function JobsSection({
         {/* Header */}
         <div className="flex flex-col items-center justify-center space-y-6 text-center mb-16">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
+            <div className="inline-flex items-center gap-2 bg-primary text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg">
               <Sparkles className="h-4 w-4" />
               Latest Opportunities
             </div>

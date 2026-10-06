@@ -406,11 +406,11 @@ export default function ApplicantMessagesPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
+      <div className="flex flex-col h-screen page-shell">
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
+          <div className="absolute top-20 left-10 w-96 h-96 bg-primary/10 rounded-full blur-3xl animate-float"></div>
           <div
-            className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
+            className="absolute top-40 right-20 w-72 h-72 bg-transparent rounded-full blur-3xl animate-float"
             style={{ animationDelay: '2s' }}></div>
         </div>
         <div className="flex items-center justify-center h-full relative z-10">
@@ -424,15 +424,15 @@ export default function ApplicantMessagesPage() {
   }
 
   return (
-    <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
+    <div className="flex flex-col h-screen page-shell">
       {/* Background Blobs */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
+        <div className="absolute top-20 left-10 w-96 h-96 bg-primary/10 rounded-full blur-3xl animate-float"></div>
         <div
-          className="absolute top-40 right-20 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
+          className="absolute top-40 right-20 w-72 h-72 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '2s' }}></div>
         <div
-          className="absolute bottom-20 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+          className="absolute bottom-20 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
           style={{ animationDelay: '4s' }}></div>
       </div>
 
@@ -440,7 +440,7 @@ export default function ApplicantMessagesPage() {
       <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10 px-6 py-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] shadow-lg">
               <MessageSquare className="h-6 w-6 text-white" />
             </div>
             <div>
@@ -452,7 +452,7 @@ export default function ApplicantMessagesPage() {
           <Button
             onClick={() => setShowNewMessageModal(true)}
             size="sm"
-            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+            className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
             <Plus className="h-4 w-4 mr-2" />
             New Message
           </Button>
@@ -508,7 +508,7 @@ export default function ApplicantMessagesPage() {
                   }`}>
                   <div className="relative">
                     <Avatar className="h-12 w-12">
-                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-purple-500 text-white font-semibold">
+                      <AvatarFallback className="bg-gradient-to-br from-primary to-primary text-white font-semibold">
                         {getInitials(conversation.userName)}
                       </AvatarFallback>
                     </Avatar>
@@ -568,7 +568,7 @@ export default function ApplicantMessagesPage() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <Avatar className="h-10 w-10">
-                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-purple-500 text-white font-semibold">
+                      <AvatarFallback className="bg-gradient-to-br from-primary to-primary text-white font-semibold">
                         {getInitials(selectedConversation.userName)}
                       </AvatarFallback>
                     </Avatar>
@@ -612,7 +612,7 @@ export default function ApplicantMessagesPage() {
                       }`}>
                       {!isOwnMessage && showAvatar && (
                         <Avatar className="h-8 w-8">
-                          <AvatarFallback className="bg-gradient-to-br from-blue-500 to-purple-500 text-white text-xs font-semibold">
+                          <AvatarFallback className="bg-gradient-to-br from-primary to-primary text-white text-xs font-semibold">
                             {getInitials(
                               `${message.senderId.firstName} ${message.senderId.lastName}`
                             )}
@@ -628,7 +628,7 @@ export default function ApplicantMessagesPage() {
                         <div
                           className={`rounded-2xl px-4 py-2 ${
                             isOwnMessage
-                              ? 'bg-gradient-to-r from-blue-600 to-blue-700 text-white'
+                              ? 'bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white'
                               : 'bg-white/80 backdrop-blur-sm border border-white/50 text-gray-900'
                           }`}>
                           {index === 0 ||
@@ -693,7 +693,7 @@ export default function ApplicantMessagesPage() {
                   <Button
                     onClick={handleSendMessage}
                     disabled={!messageInput.trim()}
-                    className="rounded-full h-10 w-10 p-0 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                    className="rounded-full h-10 w-10 p-0 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                     <Send className="h-4 w-4" />
                   </Button>
                 </div>
@@ -824,7 +824,7 @@ export default function ApplicantMessagesPage() {
                 </Button>
                 <Button
                   onClick={handleNewMessage}
-                  className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg">
+                  className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] hover:from-primary/90 hover:to-primary shadow-lg">
                   <Send className="mr-2 h-4 w-4" />
                   Send Message
                 </Button>

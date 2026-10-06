@@ -1,59 +1,113 @@
 'use client';
 
-// Force dynamic rendering - skip static generation
 export const dynamic = 'force-dynamic';
 
 import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { jobAPI, authAPI } from '@/lib/api-service';
-
 import { MainHeader } from '@/components/main-header';
+import { ModernFooter } from '@/components/modern-footer';
+import { RolePublicGuard } from '@/components/role-public-guard';
+import {
+  getAuthenticatedJobsListPath,
+  getSafeReturnTo,
+  returnToLabel,
+  withReturnTo
+} from '@/lib/auth-routing';
 import { Button } from '@/components/ui/button';
+import { CompanyLogo } from '@/components/company-logo';
 import Link from 'next/link';
 import {
   MapPin,
-  Building,
   Clock,
   Briefcase,
   GraduationCap,
-  Globe,
   Users,
   Star,
-  Flame,
   CheckCircle,
-  UserCheck,
-  Link as LinkIcon,
-  Eye,
-  UserPlus,
-  Home,
-  Calendar,
-  Globe2,
-  FileText
+  ArrowLeft,
+  PhilippinePeso,
+  Globe,
+  ExternalLink,
+  Award
 } from 'lucide-react';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+function formatSalary(job: any) {
+  const min = job.salaryMin;
+  const max = job.salaryMax;
+  if (!min && !max) return 'Salary not specified';
+  if (min && max) return `₱${min.toLocaleString()} - ₱${max.toLocaleString()}`;
+  if (min) return `₱${min.toLocaleString()}+`;
+  return `Up to ₱${max.toLocaleString()}`;
+}
+
+function getTimeAgo(dateString?: string) {
+  if (!dateString) return 'Recently';
+  const diffInHours = Math.floor(
+    (Date.now() - new Date(dateString).getTime()) / (1000 * 60 * 60)
+  );
+  if (diffInHours < 1) return 'Just now';
+  if (diffInHours < 24) return `${diffInHours}h ago`;
+  const days = Math.floor(diffInHours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(dateString).toLocaleDateString();
+}
 
 export default function JobDetailsPage() {
   const { jobId } = useParams();
+  const searchParams = useSearchParams();
   const [job, setJob] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [hasApplied, setHasApplied] = useState(false);
   const [applicationStatus, setApplicationStatus] = useState<string | null>(
     null
   );
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [jobsListHref, setJobsListHref] = useState('/jobs');
   const router = useRouter();
+  const returnTo = getSafeReturnTo(searchParams.get('from'));
+  const backHref = returnTo || jobsListHref;
+  const backLabel = returnTo ? returnToLabel(returnTo) : 'Back to jobs';
+
+  useEffect(() => {
+    const loggedIn = authAPI.isAuthenticated();
+    setIsAuthenticated(loggedIn);
+    if (loggedIn) {
+      const user = authAPI.getCurrentUser();
+      setJobsListHref(
+        getAuthenticatedJobsListPath(user?.role) || '/jobs'
+      );
+    } else {
+      setJobsListHref('/jobs');
+    }
+  }, []);
 
   useEffect(() => {
     async function fetchJob() {
       setLoading(true);
-      if (!jobId || typeof jobId !== 'string') return;
-      const res = await jobAPI.getJobById(jobId);
-      setJob(res);
-      setLoading(false);
+      if (!jobId || typeof jobId !== 'string') {
+        setLoading(false);
+        return;
+      }
+
+      if (!/^[a-fA-F0-9]{24}$/.test(jobId)) {
+        router.replace('/jobs');
+        return;
+      }
+
+      try {
+        const res = await jobAPI.getJobById(jobId);
+        setJob(res);
+      } catch (error) {
+        console.error('Error fetching job:', error);
+        setJob(null);
+      } finally {
+        setLoading(false);
+      }
     }
     fetchJob();
     checkApplicationStatus();
-  }, [jobId]);
+  }, [jobId, router]);
 
   const checkApplicationStatus = async () => {
     if (!authAPI.isAuthenticated()) return;
@@ -62,6 +116,8 @@ export default function JobDetailsPage() {
       const currentUser = authAPI.getCurrentUser();
       if (!currentUser?.id || !jobId) return;
 
+      const API_URL =
+        process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
       const response = await fetch(
         `${API_URL}/applications?jobId=${jobId}&applicantId=${currentUser.id}`,
         {
@@ -79,342 +135,352 @@ export default function JobDetailsPage() {
     }
   };
 
+  const handleApply = () => {
+    if (!job) return;
+    const applyHref = withReturnTo(`/jobs/${job._id}/apply`, returnTo);
+    if (!authAPI.isAuthenticated()) {
+      router.push(
+        `/login?redirect=${encodeURIComponent(applyHref)}`
+      );
+      return;
+    }
+    router.push(applyHref);
+  };
+
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        Loading...
-      </div>
+      <RolePublicGuard>
+        <div className="flex min-h-screen flex-col page-shell">
+          <MainHeader showNav={!isAuthenticated} />
+          <main className="flex flex-1 items-center justify-center">
+            <div className="h-10 w-10 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          </main>
+          <ModernFooter />
+        </div>
+      </RolePublicGuard>
     );
   }
 
   if (!job) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-red-500">
-        Job not found.
-      </div>
+      <RolePublicGuard>
+        <div className="flex min-h-screen flex-col page-shell">
+          <MainHeader showNav={!isAuthenticated} />
+          <main className="flex flex-1 flex-col items-center justify-center gap-4 px-4">
+            <p className="text-lg font-semibold text-foreground">Job not found</p>
+            <Button asChild variant="outline" className="rounded-xl">
+              <Link href={backHref}>{backLabel}</Link>
+            </Button>
+          </main>
+          <ModernFooter />
+        </div>
+      </RolePublicGuard>
     );
   }
 
-  const isFeatured = job.isFeatured;
-  const isUrgent = job.isUrgent;
-  const allowsRemote = job.allowsRemote;
-  const salary = job.salaryMax
-    ? `₱${job.salaryMin?.toLocaleString()} - ₱${job.salaryMax?.toLocaleString()} ${
-        job.salaryPeriod ? `/${job.salaryPeriod}` : ''
-      }`
-    : job.salaryMin
-    ? `₱${job.salaryMin?.toLocaleString()} ${
-        job.salaryPeriod ? `/${job.salaryPeriod}` : ''
-      }`
-    : '—';
-  const postedDate = job.postedDate
-    ? new Date(job.postedDate).toLocaleDateString()
-    : '';
-  const expiryDate = job.expiryDate
-    ? new Date(job.expiryDate).toLocaleDateString()
-    : '';
+  const companyJobsHref = job.companyId?._id
+    ? `${jobsListHref}?company=${job.companyId._id}`
+    : jobsListHref;
 
-  const handleApply = () => {
-    if (!authAPI.isAuthenticated()) {
-      router.push(`/login?redirect=/jobs/${job._id}/apply`);
-      return;
-    }
-    router.push(`/jobs/${job._id}/apply`);
-  };
+  const isGov = !!(
+    job.companyId?.isGovernment ||
+    job.categoryId?.name?.toLowerCase().includes('government')
+  );
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <MainHeader />
-      <main className="flex-1 bg-gray-50 py-8 md:py-12">
-        <div className="container max-w-3xl mx-auto px-4 md:px-6">
-          <div className="bg-white rounded-lg shadow-lg p-6 md:p-10 mb-8">
-            <div className="flex flex-col md:flex-row md:items-center gap-4 mb-6">
-              <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-md bg-gray-100 border">
-                <img
-                  src={job.companyId?.logo || '/placeholder.svg'}
-                  alt={job.companyId?.name}
-                  className="h-12 w-12 object-contain"
-                />
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <h1 className="text-2xl font-bold">{job.title}</h1>
-                  {isFeatured && (
-                    <span className="inline-flex items-center gap-1 rounded bg-yellow-100 px-2 py-0.5 text-xs font-semibold text-yellow-800">
-                      <Star className="h-4 w-4" /> Featured
-                    </span>
-                  )}
-                  {isUrgent && (
-                    <span className="inline-flex items-center gap-1 rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">
-                      <Flame className="h-4 w-4" /> Urgent
-                    </span>
-                  )}
-                  {allowsRemote && (
-                    <span className="inline-flex items-center gap-1 rounded bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">
-                      <Home className="h-4 w-4" /> Remote
-                    </span>
-                  )}
-                </div>
-                <div className="text-sm text-muted-foreground flex flex-wrap gap-2 items-center">
-                  <span className="inline-flex items-center gap-1">
-                    <Building className="h-4 w-4" />
-                    {job.companyId?.name}
-                  </span>
-                  {job.department && (
-                    <span className="inline-flex items-center gap-1">
-                      <Users className="h-4 w-4" />
-                      {job.department}
-                    </span>
-                  )}
-                  {job.categoryId?.name && (
-                    <span className="inline-flex items-center gap-1">
-                      <Briefcase className="h-4 w-4" />
-                      {job.categoryId.name}
-                    </span>
-                  )}
-                  {job.companyId?.industry && (
-                    <span className="inline-flex items-center gap-1">
-                      <Globe2 className="h-4 w-4" />
-                      {job.companyId.industry}
-                    </span>
-                  )}
-                  {job.companyId?.website && (
-                    <a
-                      href={job.companyId.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-brand-blue hover:underline">
-                      <LinkIcon className="h-4 w-4" />
-                      Website
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6 text-sm">
-              <div className="flex items-center gap-2">
-                <MapPin className="h-4 w-4" /> <span>{job.location}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Building className="h-4 w-4" />{' '}
-                <span>{job.employmentType}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Calendar className="h-4 w-4" />{' '}
-                <span>Posted {postedDate}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Calendar className="h-4 w-4" />{' '}
-                <span>Expires {expiryDate}</span>
-              </div>
-              <div className="flex items-center gap-2 font-medium text-brand-blue">
-                <Briefcase className="h-4 w-4" /> <span>{salary}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <UserCheck className="h-4 w-4" />{' '}
-                <span>
-                  {job.experienceLevel}
-                  {job.experienceYearsMin
-                    ? ` (${job.experienceYearsMin}${
-                        job.experienceYearsMax
-                          ? `-${job.experienceYearsMax}`
-                          : ''
-                      } yrs)`
-                    : ''}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <GraduationCap className="h-4 w-4" />{' '}
-                <span>{job.educationLevel}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4" />{' '}
-                <span>
-                  {job.positionCount || 1} position
-                  {job.positionCount > 1 ? 's' : ''}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Eye className="h-4 w-4" />{' '}
-                <span>{job.viewCount || 0} views</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <UserPlus className="h-4 w-4" />{' '}
-                <span>{job.applicationCount || 0} applied</span>
-              </div>
-            </div>
-            {hasApplied ? (
-              <div className="w-full mb-8">
-                <div className="bg-green-50 border-2 border-green-500 rounded-xl p-6 text-center">
-                  <div className="flex items-center justify-center gap-2 mb-2">
-                    <CheckCircle className="h-6 w-6 text-green-600" />
-                    <h3 className="text-lg font-bold text-green-900">
-                      Already Applied
-                    </h3>
+    <RolePublicGuard>
+      <div className="flex min-h-screen flex-col page-shell">
+        <MainHeader showNav={!isAuthenticated} />
+        <main className="flex-1 bg-gradient-to-b from-slate-50 via-background to-background">
+          <div className="w-full px-3 py-6 sm:px-4 md:px-5 md:py-8 lg:px-6 lg:py-10">
+            <Link
+              href={backHref}
+              className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-primary">
+              <ArrowLeft className="h-4 w-4" />
+              {backLabel}
+            </Link>
+
+            <article className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-sm">
+              {/* Header */}
+              <div className="border-b border-border/60 px-5 pb-5 pt-6 sm:px-8 sm:pt-8">
+                <div className="flex items-start gap-4">
+                  <CompanyLogo
+                    logo={job.companyId?.logo}
+                    name={job.companyId?.name}
+                    className="h-14 w-14 rounded-xl border border-border/60 bg-muted"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h1 className="font-display text-2xl font-bold leading-snug tracking-tight text-foreground sm:text-3xl">
+                      {job.title}
+                    </h1>
+                    <p className="mt-1.5 text-base text-muted-foreground">
+                      {job.companyId?.name}
+                    </p>
                   </div>
-                  <p className="text-green-700 mb-3">
-                    You have already submitted an application for this position.
-                  </p>
-                  {applicationStatus && (
-                    <div className="flex items-center justify-center gap-2">
-                      <span className="text-sm text-green-600">
-                        Current Status:
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm font-semibold ${
-                          applicationStatus === 'applied'
-                            ? 'bg-blue-100 text-blue-700'
-                            : applicationStatus === 'screening'
-                            ? 'bg-yellow-100 text-yellow-700'
-                            : applicationStatus === 'interview'
-                            ? 'bg-purple-100 text-purple-700'
-                            : applicationStatus === 'offered'
-                            ? 'bg-green-100 text-green-700'
-                            : applicationStatus === 'hired'
-                            ? 'bg-green-200 text-green-800'
-                            : applicationStatus === 'rejected'
-                            ? 'bg-red-100 text-red-700'
-                            : 'bg-gray-100 text-gray-700'
-                        }`}>
-                        {applicationStatus.charAt(0).toUpperCase() +
-                          applicationStatus.slice(1)}
-                      </span>
-                    </div>
-                  )}
-                  <Button
-                    asChild
-                    variant="outline"
-                    className="mt-4 bg-white border-green-500 text-green-700 hover:bg-green-50">
-                    <Link href="/dashboard/applicant/applications">
-                      View Application Details
-                    </Link>
-                  </Button>
                 </div>
-              </div>
-            ) : (
-              <Button
-                className="w-full mb-8 text-lg py-4"
-                size="lg"
-                onClick={handleApply}>
-                Apply Now
-              </Button>
-            )}
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                  <FileText className="h-5 w-5 text-brand-blue" /> Job
-                  Description
-                </h2>
-                <p className="text-gray-700 whitespace-pre-line">
-                  {job.description}
-                </p>
-              </div>
-              {job.responsibilities && (
-                <div>
-                  <h2 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                    <CheckCircle className="h-5 w-5 text-brand-blue" />{' '}
-                    Responsibilities
-                  </h2>
-                  <p className="text-gray-700 whitespace-pre-line">
-                    {job.responsibilities}
-                  </p>
-                </div>
-              )}
-              {job.requirements && (
-                <div>
-                  <h2 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                    <UserCheck className="h-5 w-5 text-brand-blue" />{' '}
-                    Requirements
-                  </h2>
-                  <p className="text-gray-700 whitespace-pre-line">
-                    {job.requirements}
-                  </p>
-                </div>
-              )}
-              {job.skills && job.skills.length > 0 && (
-                <div>
-                  <h2 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                    <Briefcase className="h-5 w-5 text-brand-blue" /> Skills
-                  </h2>
-                  <ul className="flex flex-wrap gap-2">
-                    {job.skills.map((skill: string) => (
-                      <li
-                        key={skill}
-                        className="inline-block rounded bg-blue-50 text-blue-700 px-3 py-1 text-xs font-medium border border-blue-100">
-                        {skill}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {job.eligibility && job.eligibility.length > 0 && (
-                <div>
-                  <h2 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                    <CheckCircle className="h-5 w-5 text-brand-blue" />{' '}
-                    Eligibility
-                  </h2>
-                  <ul className="flex flex-wrap gap-2">
-                    {job.eligibility.map((item: string) => (
-                      <li
-                        key={item}
-                        className="inline-block rounded bg-green-50 text-green-700 px-3 py-1 text-xs font-medium border border-green-100">
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {job.benefits && (
-                <div>
-                  <h2 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                    <Star className="h-5 w-5 text-brand-blue" /> Benefits
-                  </h2>
-                  <p className="text-gray-700 whitespace-pre-line">
-                    {job.benefits}
-                  </p>
-                </div>
-              )}
-            </div>
-            {job.companyId && (
-              <div className="mt-10 border-t pt-6">
-                <h2 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                  <Building className="h-5 w-5 text-brand-blue" /> About the
-                  Company
-                </h2>
-                <div className="text-gray-700 mb-2">
-                  {job.companyId.description}
-                </div>
-                <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
-                  {job.companyId.industry && (
-                    <span className="inline-flex items-center gap-1">
-                      <Globe2 className="h-4 w-4" />
-                      {job.companyId.industry}
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1.5 text-sm font-semibold text-primary">
+                    <PhilippinePeso className="h-3.5 w-3.5" />
+                    {formatSalary(job)}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                    <MapPin className="h-3.5 w-3.5" />
+                    {job.location}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                    <Briefcase className="h-3.5 w-3.5" />
+                    {job.employmentType}
+                  </span>
+                  {job.experienceLevel && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                      <Users className="h-3.5 w-3.5" />
+                      {job.experienceLevel}
                     </span>
                   )}
-                  {job.companyId.website && (
-                    <a
-                      href={job.companyId.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-brand-blue hover:underline">
-                      <LinkIcon className="h-4 w-4" />
-                      {job.companyId.website.replace(/^https?:\/\//, '')}
-                    </a>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                    <Clock className="h-3.5 w-3.5" />
+                    {getTimeAgo(job.postedDate)}
+                  </span>
+                  {job.allowsRemote && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                      <Globe className="h-3.5 w-3.5" />
+                      Remote
+                    </span>
+                  )}
+                  {job.isFeatured && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground">
+                      <Star className="h-3.5 w-3.5" />
+                      Featured
+                    </span>
+                  )}
+                  {job.isUrgent && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-3 py-1.5 text-sm font-medium text-destructive">
+                      Urgent
+                    </span>
+                  )}
+                  {isGov && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-900/10 px-3 py-1.5 text-sm font-medium text-teal-800">
+                      Government
+                    </span>
                   )}
                 </div>
               </div>
-            )}
+
+              {/* Body */}
+              <div className="space-y-8 px-5 py-7 sm:px-8 sm:py-8">
+                {hasApplied && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center">
+                    <div className="mb-2 flex items-center justify-center gap-2">
+                      <CheckCircle className="h-5 w-5 text-emerald-600" />
+                      <h3 className="font-display text-base font-bold text-emerald-900">
+                        Already Applied
+                      </h3>
+                    </div>
+                    <p className="mb-3 text-sm text-emerald-800">
+                      You already submitted an application for this position.
+                    </p>
+                    {applicationStatus && (
+                      <p className="mb-4 text-sm text-emerald-700">
+                        Status:{' '}
+                        <span className="font-semibold capitalize">
+                          {applicationStatus}
+                        </span>
+                      </p>
+                    )}
+                    <Button asChild variant="outline" size="sm" className="rounded-lg">
+                      <Link href="/dashboard/applicant/applications">
+                        View Application
+                      </Link>
+                    </Button>
+                  </div>
+                )}
+
+                <section>
+                  <h2 className="mb-2.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                    Job Description
+                  </h2>
+                  <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">
+                    {job.description}
+                  </p>
+                </section>
+
+                {job.responsibilities && (
+                  <section>
+                    <h2 className="mb-2.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                      Responsibilities
+                    </h2>
+                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">
+                      {job.responsibilities}
+                    </p>
+                  </section>
+                )}
+
+                {job.requirements && (
+                  <section>
+                    <h2 className="mb-2.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                      Requirements
+                    </h2>
+                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">
+                      {job.requirements}
+                    </p>
+                  </section>
+                )}
+
+                {(job.educationLevel || job.experienceLevel) && (
+                  <section className="grid gap-3 sm:grid-cols-2">
+                    {job.educationLevel && (
+                      <div className="rounded-xl border border-border/60 bg-muted/30 p-4">
+                        <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          <GraduationCap className="h-3.5 w-3.5" />
+                          Education
+                        </div>
+                        <p className="text-sm font-medium text-foreground">
+                          {job.educationLevel}
+                        </p>
+                      </div>
+                    )}
+                    {job.experienceLevel && (
+                      <div className="rounded-xl border border-border/60 bg-muted/30 p-4">
+                        <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          <Users className="h-3.5 w-3.5" />
+                          Experience
+                        </div>
+                        <p className="text-sm font-medium text-foreground">
+                          {job.experienceLevel}
+                          {job.experienceYearsMin
+                            ? ` (${job.experienceYearsMin}${
+                                job.experienceYearsMax
+                                  ? `–${job.experienceYearsMax}`
+                                  : '+'
+                              } yrs)`
+                            : ''}
+                        </p>
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {job.skills?.length > 0 && (
+                  <section>
+                    <h2 className="mb-3 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                      Skills
+                    </h2>
+                    <div className="flex flex-wrap gap-2">
+                      {job.skills.map((skill: string) => (
+                        <span
+                          key={skill}
+                          className="rounded-full bg-muted px-3 py-1.5 text-sm text-foreground/80">
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {isGov && (
+                  <section className="rounded-xl border border-border/60 bg-muted/40 p-4">
+                    <div className="mb-2 flex items-center gap-2">
+                      <Award className="h-4 w-4 text-primary" />
+                      <h2 className="font-display text-sm font-bold text-foreground">
+                        Civil Service Eligibility
+                      </h2>
+                    </div>
+                    {job.eligibility?.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {job.eligibility.map((item: string) => (
+                          <span
+                            key={item}
+                            className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1 text-sm text-foreground/80 ring-1 ring-border/60">
+                            <CheckCircle className="h-3 w-3 text-primary" />
+                            {item}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm leading-relaxed text-muted-foreground">
+                        Government roles may require valid Civil Service
+                        eligibility. Requirements are verified during application.
+                      </p>
+                    )}
+                  </section>
+                )}
+
+                {job.benefits && (
+                  <section>
+                    <h2 className="mb-2.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                      Benefits
+                    </h2>
+                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">
+                      {job.benefits}
+                    </p>
+                  </section>
+                )}
+
+                {job.companyId?._id && (
+                  <section className="flex flex-col gap-3 rounded-xl border border-border/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <h2 className="font-display text-sm font-bold text-foreground">
+                        {job.companyId.name}
+                      </h2>
+                      <p className="mt-0.5 text-sm text-muted-foreground">
+                        {job.companyId.description
+                          ? String(job.companyId.description).slice(0, 120) +
+                            (job.companyId.description.length > 120 ? '…' : '')
+                          : 'View more openings from this employer'}
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 rounded-lg"
+                      asChild>
+                      <Link href={companyJobsHref}>
+                        <ExternalLink className="mr-2 h-3.5 w-3.5" />
+                        View company jobs
+                      </Link>
+                    </Button>
+                  </section>
+                )}
+              </div>
+
+              {/* Footer CTA */}
+              <div className="sticky bottom-0 border-t border-border/60 bg-card/95 px-5 py-4 backdrop-blur-sm sm:px-8">
+                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-center text-sm text-muted-foreground sm:text-left">
+                    {job.categoryId?.name || 'Open position'}
+                    {job.expiryDate
+                      ? ` · Applies until ${new Date(
+                          job.expiryDate
+                        ).toLocaleDateString()}`
+                      : ''}
+                  </p>
+                  {hasApplied ? (
+                    <Button
+                      asChild
+                      variant="outline"
+                      size="lg"
+                      className="h-11 w-full rounded-xl sm:w-auto">
+                      <Link href="/dashboard/applicant/applications">
+                        <CheckCircle className="mr-2 h-4 w-4" />
+                        Already Applied
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Button
+                      size="lg"
+                      onClick={handleApply}
+                      className="h-11 w-full rounded-xl px-8 sm:w-auto">
+                      Apply Now
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </article>
           </div>
-          <div className="flex justify-center">
-            <Button variant="outline" asChild>
-              <Link href="/jobs" className="inline-flex items-center gap-2">
-                <Briefcase className="h-4 w-4" />
-                Back to Jobs
-              </Link>
-            </Button>
-          </div>
-        </div>
-      </main>
-    </div>
+        </main>
+        <ModernFooter />
+      </div>
+    </RolePublicGuard>
   );
 }

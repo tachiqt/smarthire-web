@@ -158,7 +158,7 @@ export function NotificationCenter({
           read: true,
           priority: 'medium',
           category: 'Documents',
-          actionUrl: '/dashboard/applicant/documents',
+          actionUrl: '/dashboard/applicant/profile?manageDocs=1',
           actionText: 'Update Documents'
         }
       ];
@@ -198,7 +198,7 @@ export function NotificationCenter({
       case 'info':
         return <Info className="h-5 w-5 text-blue-600" />;
       case 'job':
-        return <Briefcase className="h-5 w-5 text-purple-600" />;
+        return <Briefcase className="h-5 w-5 text-primary" />;
       case 'application':
         return <FileText className="h-5 w-5 text-indigo-600" />;
       case 'system':
@@ -262,7 +262,7 @@ export function NotificationCenter({
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-white/50">
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] shadow-lg">
               <Bell className="h-4 w-4 text-white" />
             </div>
             <div>

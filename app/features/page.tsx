@@ -33,7 +33,7 @@ export default function FeaturesPage() {
     {
       icon: Bot,
       title: 'AI-Powered Document Intelligence',
-      gradient: 'from-blue-500 to-blue-600',
+      gradient: 'from-primary to-[hsl(192_72%_22%)]',
       description:
         'Advanced artificial intelligence extracts and processes data from government forms and resumes with unprecedented accuracy.',
       details: [
@@ -41,7 +41,7 @@ export default function FeaturesPage() {
           title: 'PDS Parsing',
           items: [
             'Automatic extraction from CS Form No. 212 (Personal Data Sheet)',
-            'Google Gemini AI & OpenAI integration for intelligent parsing',
+            'OpenAI integration for intelligent parsing',
             'OCR support for scanned documents using Tesseract.js',
             'Extracts: Personal Info, Education, Work Experience, Eligibility, Training, Skills, Awards',
             'Table extraction from complex PDF structures',
@@ -73,7 +73,7 @@ export default function FeaturesPage() {
     {
       icon: Target,
       title: 'Intelligent Ranking & Scoring System',
-      gradient: 'from-purple-500 to-purple-600',
+      gradient: 'from-primary to-[hsl(192_72%_22%)]',
       description:
         'Customizable 8-criteria evaluation system provides transparent, fair, and objective applicant assessment.',
       details: [
@@ -466,10 +466,10 @@ export default function FeaturesPage() {
         <div className="absolute inset-0 overflow-hidden">
           <div className="absolute top-16 left-16 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
           <div
-            className="absolute top-48 right-16 w-72 h-72 bg-purple-300/15 rounded-full blur-3xl animate-float"
+            className="absolute top-48 right-16 w-72 h-72 bg-transparent rounded-full blur-3xl animate-float"
             style={{ animationDelay: '2s' }}></div>
           <div
-            className="absolute bottom-16 left-1/4 w-80 h-80 bg-pink-300/20 rounded-full blur-3xl animate-float"
+            className="absolute bottom-16 left-1/4 w-80 h-80 bg-transparent rounded-full blur-3xl animate-float"
             style={{ animationDelay: '4s' }}></div>
         </div>
 
@@ -484,7 +484,7 @@ export default function FeaturesPage() {
           </div>
 
           <div className="max-w-4xl mx-auto text-center space-y-6">
-            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-6 py-3 rounded-full text-sm font-medium shadow-lg">
+            <div className="inline-flex items-center gap-2 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-6 py-3 rounded-full text-sm font-medium shadow-lg">
               <Brain className="h-5 w-5" />
               Complete Feature Guide
             </div>
@@ -501,7 +501,7 @@ export default function FeaturesPage() {
 
             {/* <div className="flex flex-wrap items-center justify-center gap-4 pt-6">
               <Link href="/register">
-                <button className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1">
+                <button className="inline-flex items-center gap-2 bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] text-white px-8 py-4 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1">
                   Get Started Free
                   <ArrowRight className="h-5 w-5" />
                 </button>
@@ -599,7 +599,7 @@ export default function FeaturesPage() {
               <div
                 key={feature.title}
                 className="bg-white rounded-2xl p-8 shadow-lg border border-gray-100 hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-2">
-                <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl shadow-lg flex items-center justify-center mb-6">
+                <div className="w-16 h-16 bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] rounded-2xl shadow-lg flex items-center justify-center mb-6">
                   <feature.icon className="h-8 w-8 text-white" />
                 </div>
 
@@ -626,7 +626,7 @@ export default function FeaturesPage() {
       {/* CTA Section */}
       <section className="py-20 md:py-32">
         <div className="container px-4 md:px-6">
-          <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-3xl p-12 md:p-20 text-center shadow-2xl relative overflow-hidden">
+          <div className="bg-gradient-to-r from-primary to-[hsl(192_72%_22%)] rounded-3xl p-12 md:p-20 text-center shadow-2xl relative overflow-hidden">
             <div className="absolute inset-0 bg-black/10"></div>
             <div className="relative z-10 space-y-6">
               <h2 className="text-4xl md:text-5xl font-bold text-white">

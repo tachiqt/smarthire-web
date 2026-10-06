@@ -1,7 +1,6 @@
 import clientPromise from './mongodb';
 import { ObjectId } from 'mongodb';
 
-// Define types for our collections
 export type User = {
   _id?: ObjectId;
   email: string;

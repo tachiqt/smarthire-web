@@ -3,13 +3,6 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -66,7 +59,8 @@ import {
   Clock,
   TrendingUp,
   Archive,
-  Check
+  Check,
+  Loader2
 } from 'lucide-react';
 import Link from 'next/link';
 import {
@@ -75,8 +69,12 @@ import {
   authAPI,
   applicationAPI
 } from '@/lib/api-service';
+import { getDashboardPath } from '@/lib/auth-routing';
 import { useToast } from '@/components/ui/use-toast';
-import { Loader2 } from 'lucide-react';
+import {
+  DashboardShell,
+  DashboardPageHeader
+} from '@/components/dashboard-shell';
 
 interface Job {
   _id: string;
@@ -107,6 +105,7 @@ export default function JobPostingsPage() {
   const { toast } = useToast();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [totalJobs, setTotalJobs] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -147,7 +146,7 @@ export default function JobPostingsPage() {
           description: 'You do not have permission to access this page',
           variant: 'destructive'
         });
-        router.push('/dashboard');
+        router.push(getDashboardPath(user.role));
         return;
       }
     };
@@ -155,34 +154,21 @@ export default function JobPostingsPage() {
     checkAuth();
   }, [router, toast]);
 
-  // Load real application counts for all jobs
+  // Load application counts for current page only (not all 1000 applications)
   const loadApplicationCounts = async (jobIds: string[]) => {
     try {
-      // Fetch applications and count them by jobId
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/applications?limit=1000`,
-        {
-          headers: {
-            Authorization: `Bearer ${authAPI.getToken()}`
+      const { counts } = await applicationAPI.getApplicationCountsByJob(jobIds);
+      setApplicationCounts(prev => {
+        const next = { ...prev };
+        for (const id of jobIds) {
+          if (typeof counts?.[id] === 'number') {
+            next[id] = counts[id];
+          } else if (next[id] == null) {
+            next[id] = 0;
           }
         }
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        const applications = data.applications || [];
-
-        // Count applications per job
-        const counts: Record<string, number> = {};
-        applications.forEach((app: any) => {
-          const jobId = app.jobId?._id || app.jobId;
-          if (jobId) {
-            counts[jobId] = (counts[jobId] || 0) + 1;
-          }
-        });
-
-        setApplicationCounts(counts);
-      }
+        return next;
+      });
     } catch (error) {
       console.error('Error loading application counts:', error);
     }
@@ -214,10 +200,22 @@ export default function JobPostingsPage() {
       setTotalJobs(response.total || 0);
       setTotalPages(response.totalPages || 1);
 
-      // Load real application counts
+      const countsFromJobs = jobsData.reduce(
+        (acc: Record<string, number>, job: Job) => {
+          if (typeof job.applicationCount === 'number') {
+            acc[job._id] = job.applicationCount;
+          }
+          return acc;
+        },
+        {}
+      );
+      if (Object.keys(countsFromJobs).length > 0) {
+        setApplicationCounts(prev => ({ ...prev, ...countsFromJobs }));
+      }
+
       const jobIds = jobsData.map((job: Job) => job._id);
       if (jobIds.length > 0) {
-        await loadApplicationCounts(jobIds);
+        loadApplicationCounts(jobIds);
       }
     } catch (error) {
       console.error('Error loading jobs:', error);
@@ -235,9 +233,13 @@ export default function JobPostingsPage() {
   const loadCategories = async () => {
     try {
       const response = await categoryAPI.getCategories();
-      setCategories(response || []);
+      const list = Array.isArray(response)
+        ? response
+        : response?.categories || response?.data || [];
+      setCategories(list);
     } catch (error) {
       console.error('Error loading categories:', error);
+      setCategories([]);
     }
   };
 
@@ -325,7 +327,9 @@ export default function JobPostingsPage() {
 
   // Handle export all applicants
   const handleExportAllApplicants = async () => {
+    if (exporting) return;
     try {
+      setExporting(true);
       const params = {
         status: statusFilter !== 'all' ? statusFilter : undefined,
         dateFrom: undefined, // Can be enhanced with date filters
@@ -357,6 +361,8 @@ export default function JobPostingsPage() {
         description: 'Failed to export applicants',
         variant: 'destructive'
       });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -393,149 +399,124 @@ export default function JobPostingsPage() {
   };
 
   return (
-    <div className="flex flex-col h-full min-w-0">
-      {/* Modern Header */}
-      <header className="bg-white/80 backdrop-blur-xl border-b border-white/50 shadow-lg relative z-10">
-        <div className="container flex h-20 items-center justify-between px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg">
-              <Briefcase className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
-                Job Postings
-              </h1>
-              <p className="text-sm text-gray-600">
-                Manage and oversee all job postings
-              </p>
-            </div>
-          </div>
-          <Button
-            className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg"
-            asChild>
+    <DashboardShell>
+      <DashboardPageHeader
+        title="Jobs"
+        description="Manage and oversee all job postings"
+      />
+      <div className="dashboard-surface p-4 md:p-5">
+        <div className="mb-4 flex items-center justify-between">
+          <p className="text-sm text-muted-foreground">
+            Total:{' '}
+            <span className="font-semibold text-foreground">{totalJobs}</span>{' '}
+            job postings
+          </p>
+          <Button asChild size="sm">
             <Link href="/dashboard/admin/jobs/create">
-              <Plus className="mr-2 h-4 w-4" /> Create Job Posting
+              <Plus className="mr-2 h-4 w-4" /> Create Job
             </Link>
           </Button>
         </div>
-      </header>
-      <main className="flex-1 overflow-auto relative z-10">
-        <div className="container py-8 space-y-8">
-          <Card className="group hover:shadow-xl transition-all duration-300 bg-white/95 backdrop-blur-sm border border-gray-200 shadow-lg hover:-translate-y-1">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Briefcase className="h-5 w-5 text-blue-600" />
-                Manage Job Postings
-              </CardTitle>
-              <CardDescription>
-                Create, edit, and manage job postings for the job portal.{' '}
-                <span className="font-semibold text-blue-600">
-                  Total: {totalJobs} job postings
-                </span>
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {/* Filters */}
-              <div className="flex flex-col gap-4 mb-8">
-                {/* Search and Export */}
-                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                  <div className="relative w-full max-w-sm">
-                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
-                    <Input
-                      type="search"
-                      placeholder="Search jobs..."
-                      className="w-full pl-8 rounded-xl border border-white/50 bg-white/60 backdrop-blur-sm shadow-sm focus-visible:ring-2 focus-visible:ring-blue-500 focus:bg-white/80 transition-all duration-300"
-                      value={searchTerm}
-                      onChange={e => setSearchTerm(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={handleExportAllApplicants}
-                      className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300">
-                      <Download className="mr-2 h-4 w-4" />
-                      Export All Applicants
-                    </Button>
-                  </div>
-                </div>
+        <div className="flex flex-col gap-4">
+          {/* Search and Export */}
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="relative w-full max-w-sm">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
+              <Input
+                type="search"
+                placeholder="Search jobs..."
+                className="w-full pl-8"
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExportAllApplicants}
+                disabled={exporting}>
+                {exporting ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="mr-2 h-4 w-4" />
+                )}
+                {exporting ? 'Exporting…' : 'Export All Applicants'}
+              </Button>
+            </div>
+          </div>
 
-                {/* Filter Controls */}
-                <div className="flex flex-wrap gap-4 items-center rounded-xl bg-gray-50 p-4 border border-gray-200 shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <Filter className="h-4 w-4 text-blue-600" />
-                    <span className="text-sm font-medium text-gray-700">
-                      Filters:
-                    </span>
-                  </div>
+          {/* Filter Controls */}
+          <div className="flex flex-wrap gap-4 items-center rounded-lg bg-muted/50 p-3 border">
+            <div className="flex items-center gap-2">
+              <Filter className="h-4 w-4 text-muted-foreground" />
+              <span className="text-sm font-medium">Filters:</span>
+            </div>
 
-                  <Select value={statusFilter} onValueChange={setStatusFilter}>
-                    <SelectTrigger className="w-[150px] bg-white border-gray-300 hover:bg-gray-50 transition-all duration-300">
-                      <SelectValue placeholder="Status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Status</SelectItem>
-                      <SelectItem value="active">Active</SelectItem>
-                      <SelectItem value="draft">Draft</SelectItem>
-                      <SelectItem value="paused">Paused</SelectItem>
-                      <SelectItem value="closed">Closed</SelectItem>
-                      <SelectItem value="archived">Archived</SelectItem>
-                    </SelectContent>
-                  </Select>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-[150px]">
+                <SelectValue placeholder="Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="draft">Draft</SelectItem>
+                <SelectItem value="paused">Paused</SelectItem>
+                <SelectItem value="closed">Closed</SelectItem>
+                <SelectItem value="archived">Archived</SelectItem>
+              </SelectContent>
+            </Select>
 
-                  <Select
-                    value={categoryFilter}
-                    onValueChange={setCategoryFilter}>
-                    <SelectTrigger className="w-[180px] bg-white border-gray-300 hover:bg-gray-50 transition-all duration-300">
-                      <SelectValue placeholder="Category" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Categories</SelectItem>
-                      {categories.map(category => (
-                        <SelectItem key={category._id} value={category._id}>
-                          {category.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Category" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Categories</SelectItem>
+                {categories.map(category => (
+                  <SelectItem key={category._id} value={category._id}>
+                    {category.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-                  <Select
-                    value={employmentTypeFilter}
-                    onValueChange={setEmploymentTypeFilter}>
-                    <SelectTrigger className="w-[180px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                      <SelectValue placeholder="Employment Type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Types</SelectItem>
-                      <SelectItem value="Full-time">Full-time</SelectItem>
-                      <SelectItem value="Part-time">Part-time</SelectItem>
-                      <SelectItem value="Contract">Contract</SelectItem>
-                      <SelectItem value="Temporary">Temporary</SelectItem>
-                      <SelectItem value="Internship">Internship</SelectItem>
-                    </SelectContent>
-                  </Select>
+            <Select
+              value={employmentTypeFilter}
+              onValueChange={setEmploymentTypeFilter}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Employment Type" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Types</SelectItem>
+                <SelectItem value="Full-time">Full-time</SelectItem>
+                <SelectItem value="Part-time">Part-time</SelectItem>
+                <SelectItem value="Contract">Contract</SelectItem>
+                <SelectItem value="Temporary">Temporary</SelectItem>
+                <SelectItem value="Internship">Internship</SelectItem>
+              </SelectContent>
+            </Select>
 
-                  <Select value={sortBy} onValueChange={setSortBy}>
-                    <SelectTrigger className="w-[180px] bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 transition-all duration-300">
-                      <SelectValue placeholder="Sort by" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="-postedDate">Newest First</SelectItem>
-                      <SelectItem value="postedDate">Oldest First</SelectItem>
-                      <SelectItem value="-applicationCount">
-                        Most Applications
-                      </SelectItem>
-                      <SelectItem value="-viewCount">Most Views</SelectItem>
-                      <SelectItem value="title">Title A-Z</SelectItem>
-                      <SelectItem value="-title">Title Z-A</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+            <Select value={sortBy} onValueChange={setSortBy}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Sort by" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="-postedDate">Newest First</SelectItem>
+                <SelectItem value="postedDate">Oldest First</SelectItem>
+                <SelectItem value="-applicationCount">
+                  Most Applications
+                </SelectItem>
+                <SelectItem value="-viewCount">Most Views</SelectItem>
+                <SelectItem value="title">Title A-Z</SelectItem>
+                <SelectItem value="-title">Title Z-A</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
 
-              {/* Jobs Table */}
-              <div className="bg-white/95 backdrop-blur-sm rounded-2xl shadow-lg border border-gray-200 overflow-hidden">
+        {/* Jobs Table */}
+        <div className="mt-4 rounded-lg border overflow-hidden">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -770,81 +751,67 @@ export default function JobPostingsPage() {
                       ))
                     )}
                   </TableBody>
-                </Table>
-              </div>
-
-              {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-8 p-4 bg-white/40 backdrop-blur-sm rounded-xl border border-white/50">
-                  <div className="text-sm text-gray-600">
-                    Showing {(currentPage - 1) * pageSize + 1} to{' '}
-                    {Math.min(currentPage * pageSize, totalJobs)} of {totalJobs}{' '}
-                    results
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300"
-                      onClick={() => setCurrentPage(currentPage - 1)}
-                      disabled={currentPage === 1}>
-                      Previous
-                    </Button>
-                    <div className="flex items-center gap-1">
-                      {Array.from(
-                        { length: Math.min(5, totalPages) },
-                        (_, i) => {
-                          const page = i + 1;
-                          return (
-                            <Button
-                              key={page}
-                              variant={
-                                currentPage === page ? 'default' : 'outline'
-                              }
-                              size="sm"
-                              className={
-                                currentPage === page
-                                  ? 'bg-blue-600 hover:bg-blue-700'
-                                  : 'bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300'
-                              }
-                              onClick={() => setCurrentPage(page)}>
-                              {page}
-                            </Button>
-                          );
-                        }
-                      )}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="bg-white/60 backdrop-blur-sm border-white/50 hover:bg-white/80 hover:shadow-md transition-all duration-300"
-                      onClick={() => setCurrentPage(currentPage + 1)}
-                      disabled={currentPage === totalPages}>
-                      Next
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+        </Table>
         </div>
-      </main>
+
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between mt-4 pt-4 border-t">
+            <div className="text-sm text-muted-foreground">
+              Showing {(currentPage - 1) * pageSize + 1} to{' '}
+              {Math.min(currentPage * pageSize, totalJobs)} of {totalJobs}{' '}
+              results
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPage(currentPage - 1)}
+                disabled={currentPage === 1}>
+                Previous
+              </Button>
+              <div className="flex items-center gap-1">
+                {Array.from(
+                  { length: Math.min(5, totalPages) },
+                  (_, i) => {
+                    const page = i + 1;
+                    return (
+                      <Button
+                        key={page}
+                        variant={currentPage === page ? 'default' : 'outline'}
+                        size="sm"
+                        onClick={() => setCurrentPage(page)}>
+                        {page}
+                      </Button>
+                    );
+                  }
+                )}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPage(currentPage + 1)}
+                disabled={currentPage === totalPages}>
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Archive Confirmation Modal */}
       <AlertDialog open={showArchiveModal} onOpenChange={setShowArchiveModal}>
-        <AlertDialogContent className="bg-white">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-orange-600">
               <Archive className="h-5 w-5" />
               Archive Job Posting
             </AlertDialogTitle>
-            <AlertDialogDescription className="text-gray-600">
+            <AlertDialogDescription>
               Are you sure you want to archive the job posting{' '}
-              <span className="font-semibold text-gray-900">
-                "{archiveJobTitle}"
-              </span>
-              ? The job will be moved to archived status and will no longer be
-              visible to applicants. You can reactivate it later if needed.
+              <span className="font-semibold">"{archiveJobTitle}"</span>? The
+              job will be moved to archived status and will no longer be visible
+              to applicants. You can reactivate it later if needed.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -853,8 +820,7 @@ export default function JobPostingsPage() {
                 setShowArchiveModal(false);
                 setArchiveJobId(null);
                 setArchiveJobTitle('');
-              }}
-              className="bg-gray-100 hover:bg-gray-200">
+              }}>
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
@@ -866,6 +832,6 @@ export default function JobPostingsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </DashboardShell>
   );
 }

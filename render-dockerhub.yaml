@@ -1,0 +1,27 @@
+# IntelliHire Client — Render Blueprint (Docker Hub pre-built image)
+#
+# BEFORE applying: rebuild & push the image with your live API URL:
+#   docker build \
+#     --build-arg NEXT_PUBLIC_API_URL=https://smarthire-api.onrender.com/api \
+#     --build-arg NEXT_PUBLIC_API_BASE_URL=https://smarthire-api.onrender.com \
+#     -t tachiqtt/frontendsmartjob:1.0.0 .
+#   docker push tachiqtt/frontendsmartjob:1.0.0
+#
+# Deploy smarthire-api first (SmartJob/render-dockerhub.yaml)
+
+services:
+  - type: web
+    name: smarthire-web
+    runtime: image
+    plan: starter
+    region: singapore
+    healthCheckPath: /
+    image:
+      url: docker.io/tachiqtt/frontendsmartjob:1.0.0
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: '3000'
+      - key: HOSTNAME
+        value: 0.0.0.0

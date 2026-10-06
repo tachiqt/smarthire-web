@@ -38,11 +38,16 @@ import {
   AlertCircle,
   Star,
   ArrowLeft,
-  ExternalLink
+  ExternalLink,
+  Loader2
 } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import { toast } from 'sonner';
 import Link from 'next/link';
+import {
+  DashboardShell,
+  DashboardPageHeader
+} from '@/components/dashboard-shell';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -174,7 +179,7 @@ export default function ApplicantDetailPage() {
       case 'reviewed':
         return 'bg-blue-100 text-blue-800 border-blue-200';
       case 'interview':
-        return 'bg-purple-100 text-purple-800 border-purple-200';
+        return 'bg-secondary text-foreground border-border';
       case 'approved':
       case 'hired':
         return 'bg-green-100 text-green-800 border-green-200';
@@ -205,54 +210,28 @@ export default function ApplicantDetailPage() {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div className="absolute bottom-20 right-10 w-96 h-96 bg-purple-300/20 rounded-full blur-3xl animate-float-delayed"></div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
-
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
-              Loading Applicant Details
-            </h3>
-            <p className="text-gray-600">
-              Please wait while we fetch the information...
-            </p>
-          </div>
-        </div>
-      </div>
+      </DashboardShell>
     );
   }
 
   if (!applicant) {
     return (
-      <div className="flex flex-col h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-          <div className="absolute bottom-20 right-10 w-96 h-96 bg-purple-300/20 rounded-full blur-3xl animate-float-delayed"></div>
+      <DashboardShell>
+        <div className="flex min-h-[40vh] flex-col items-center justify-center gap-4">
+          <AlertCircle className="h-12 w-12 text-destructive" />
+          <p className="text-lg font-semibold">Applicant Not Found</p>
+          <Link href="/dashboard/admin/applicants">
+            <Button>
+              <ArrowLeft className="h-4 w-4 mr-2" />
+              Back to Applicants
+            </Button>
+          </Link>
         </div>
-
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center">
-            <AlertCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
-              Applicant Not Found
-            </h3>
-            <p className="text-gray-600 mb-4">
-              The applicant you're looking for doesn't exist or has been
-              removed.
-            </p>
-            <Link href="/dashboard/admin/applicants">
-              <Button>
-                <ArrowLeft className="h-4 w-4 mr-2" />
-                Back to Applicants
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </div>
+      </DashboardShell>
     );
   }
 
@@ -261,49 +240,33 @@ export default function ApplicantDetailPage() {
     `${applicant.firstName[0]}${applicant.lastName[0]}`.toUpperCase();
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-96 h-96 bg-blue-300/20 rounded-full blur-3xl animate-float"></div>
-        <div className="absolute bottom-20 right-10 w-96 h-96 bg-purple-300/20 rounded-full blur-3xl animate-float-delayed"></div>
+    <DashboardShell>
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" size="icon" asChild>
+          <Link href="/dashboard/admin/applicants">
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+        </Button>
+        <DashboardPageHeader
+          title="Applicant"
+          description={fullName}
+        />
       </div>
 
-      <div className="relative">
-        {/* Header */}
-        <div className="bg-white shadow-sm border-b">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex items-center justify-between h-16">
-              <div className="flex items-center space-x-4">
-                <Link href="/dashboard/admin/applicants">
-                  <Button variant="ghost" size="sm">
-                    <ArrowLeft className="h-4 w-4 mr-2" />
-                    Back to Applicants
-                  </Button>
-                </Link>
-                <div className="h-6 w-px bg-gray-300"></div>
-                <div>
-                  <h1 className="text-xl font-semibold text-gray-900">
-                    {fullName}
-                  </h1>
-                  <p className="text-sm text-gray-600">Applicant Profile</p>
-                </div>
-              </div>
-              <Button
-                onClick={handleRefresh}
-                disabled={refreshing}
-                variant="outline"
-                size="sm">
-                <RefreshCw
-                  className={`h-4 w-4 mr-2 ${refreshing ? 'animate-spin' : ''}`}
-                />
-                Refresh
-              </Button>
-            </div>
-          </div>
-        </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          onClick={handleRefresh}
+          disabled={refreshing}
+          variant="outline"
+          size="sm">
+          <RefreshCw
+            className={`mr-2 h-4 w-4 ${refreshing ? 'animate-spin' : ''}`}
+          />
+          Refresh
+        </Button>
+      </div>
 
-        {/* Content */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Profile Card */}
             <div className="lg:col-span-1">
               <Card className="sticky top-8">
@@ -311,7 +274,7 @@ export default function ApplicantDetailPage() {
                   <div className="flex justify-center mb-4">
                     <Avatar className="h-24 w-24">
                       <AvatarImage src={applicant.profilePicture} />
-                      <AvatarFallback className="text-2xl font-semibold bg-gradient-to-br from-blue-500 to-purple-600 text-white">
+                      <AvatarFallback className="text-2xl font-semibold bg-gradient-to-br from-primary to-[hsl(192_72%_22%)] text-white">
                         {initials}
                       </AvatarFallback>
                     </Avatar>
@@ -517,9 +480,7 @@ export default function ApplicantDetailPage() {
                 </CardContent>
               </Card>
             </div>
-          </div>
-        </div>
       </div>
-    </div>
+    </DashboardShell>
   );
 }

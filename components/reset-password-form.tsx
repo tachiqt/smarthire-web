@@ -117,50 +117,40 @@ export function ResetPasswordForm() {
   if (isSuccess) {
     return (
       <div className="relative">
-        {/* Glassmorphism Card */}
-        <div className="relative bg-white/80 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/50 overflow-hidden">
-          {/* Card Glow Effect */}
-          <div className="absolute inset-0 rounded-3xl"></div>
-
-          <div className="relative z-10">
-            <Card className="border-0 bg-transparent shadow-none">
-              <CardHeader className="text-center pb-6">
-                <div className="inline-flex items-center gap-2 bg-gradient-to-r from-green-50 to-blue-50 rounded-full px-4 py-2 text-sm font-medium border border-green-200 mb-4">
-                  <CheckCircle className="h-4 w-4 text-green-600" />
+        <div className="relative overflow-hidden rounded-2xl border border-border/60 bg-card shadow-sm surface">
+          <Card className="border-0 bg-transparent shadow-none">
+              <CardHeader className="px-6 pb-5 pt-8 text-center sm:px-10 sm:pb-6 sm:pt-10">
+                <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-800">
+                  <CheckCircle className="h-4 w-4" />
                   Password Reset Successful
                 </div>
-                <CardTitle className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
+                <CardTitle className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
                   Password Updated
                 </CardTitle>
-                <CardDescription className="text-gray-600">
+                <CardDescription className="mt-1 text-muted-foreground sm:text-base">
                   Your password has been successfully reset. You can now log in
                   with your new password.
                 </CardDescription>
               </CardHeader>
 
-              <CardContent className="px-6 pb-6 text-center">
-                <div className="space-y-4">
-                  <div className="p-4 bg-green-50 rounded-xl border border-green-200">
-                    <p className="text-sm text-green-700">
-                      Your password has been successfully updated. Please use
-                      your new password to log in to your account.
-                    </p>
-                  </div>
+              <CardContent className="px-6 pb-6 text-center sm:px-10 sm:pb-8">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                  <p className="text-sm text-emerald-800">
+                    Your password has been successfully updated. Please use your
+                    new password to log in to your account.
+                  </p>
                 </div>
               </CardContent>
 
-              <CardFooter className="flex justify-center pt-6 border-t border-gray-200/50 relative z-20">
-                <div className="flex flex-col gap-3 w-full">
-                  <Link href="/login" className="w-full relative z-30">
-                    <Button className="w-full cursor-pointer">
-                      <Shield className="h-4 w-4 mr-2" />
-                      Go to Login
-                    </Button>
-                  </Link>
-                </div>
+              <CardFooter className="relative z-20 flex justify-center border-t border-border/50 px-6 py-6 sm:px-10">
+                <Link href="/login" className="w-full">
+                  <Button className="h-12 w-full cursor-pointer rounded-xl">
+                    <Shield className="mr-2 h-4 w-4" />
+                    Go to Login
+                  </Button>
+                </Link>
               </CardFooter>
             </Card>
-          </div>
         </div>
       </div>
     );
@@ -168,37 +158,30 @@ export function ResetPasswordForm() {
 
   return (
     <div className="relative">
-      {/* Glassmorphism Card */}
-      <div className="relative bg-white/80 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/50 overflow-hidden">
-        {/* Card Glow Effect */}
-        <div className="absolute inset-0 rounded-3xl"></div>
-
-        <div className="relative z-10">
+      <div className="relative overflow-hidden rounded-2xl border border-border/60 bg-card shadow-sm surface">
           <Card className="border-0 bg-transparent shadow-none">
-            <CardHeader className="text-center pb-6">
-              <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-50 to-purple-50 rounded-full px-4 py-2 text-sm font-medium border border-blue-200 mb-4">
-                <Shield className="h-4 w-4 text-blue-600" />
-                Reset Your Password
-              </div>
-              <CardTitle className="text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
+            <CardHeader className="px-6 pb-5 pt-8 text-center sm:px-10 sm:pb-6 sm:pt-10">
+              <p className="brand-mark mb-2">SmartHire Hub</p>
+              <CardTitle className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
                 Create New Password
               </CardTitle>
-              <CardDescription className="text-gray-600">
+              <CardDescription className="mt-1 text-muted-foreground sm:text-base">
                 Enter your new password below
               </CardDescription>
             </CardHeader>
 
-            <CardContent className="px-6 pb-6">
-              <form onSubmit={handleSubmit} className="space-y-6">
+            <CardContent className="px-6 pb-6 sm:px-10 sm:pb-8">
+              <form
+                onSubmit={handleSubmit}
+                className="mx-auto max-w-md space-y-6 sm:max-w-none">
                 <div className="space-y-2">
                   <Label
                     htmlFor="password"
-                    className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-                    <Lock className="h-4 w-4 text-blue-600" />
+                    className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <Lock className="h-4 w-4 text-primary" />
                     New Password
                   </Label>
                   <div className="relative group">
-                    <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400 group-focus-within:text-blue-500 transition-colors duration-200" />
                     <Input
                       id="password"
                       type={showPassword ? 'text' : 'password'}
@@ -206,7 +189,7 @@ export function ResetPasswordForm() {
                       required
                       value={formData.password}
                       onChange={handleChange}
-                      className={`pl-12 pr-12 h-12 bg-white/80 border-gray-200 focus:bg-white focus:border-blue-500 focus:ring-blue-500/20 transition-all duration-300 rounded-xl backdrop-blur-sm ${
+                      className={`h-12 rounded-xl pr-12 text-base input-readable ${
                         errors.password
                           ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                           : ''
@@ -215,7 +198,7 @@ export function ResetPasswordForm() {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors duration-200">
+                      className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
                       {showPassword ? (
                         <EyeOff className="h-5 w-5" />
                       ) : (
@@ -231,12 +214,11 @@ export function ResetPasswordForm() {
                 <div className="space-y-2">
                   <Label
                     htmlFor="confirmPassword"
-                    className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-                    <Lock className="h-4 w-4 text-blue-600" />
+                    className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <Lock className="h-4 w-4 text-primary" />
                     Confirm New Password
                   </Label>
                   <div className="relative group">
-                    <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400 group-focus-within:text-blue-500 transition-colors duration-200" />
                     <Input
                       id="confirmPassword"
                       type={showConfirmPassword ? 'text' : 'password'}
@@ -244,7 +226,7 @@ export function ResetPasswordForm() {
                       required
                       value={formData.confirmPassword}
                       onChange={handleChange}
-                      className={`pl-12 pr-12 h-12 bg-white/80 border-gray-200 focus:bg-white focus:border-blue-500 focus:ring-blue-500/20 transition-all duration-300 rounded-xl backdrop-blur-sm ${
+                      className={`h-12 rounded-xl pr-12 text-base input-readable ${
                         errors.confirmPassword
                           ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                           : ''
@@ -255,7 +237,7 @@ export function ResetPasswordForm() {
                       onClick={() =>
                         setShowConfirmPassword(!showConfirmPassword)
                       }
-                      className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors duration-200">
+                      className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
                       {showConfirmPassword ? (
                         <EyeOff className="h-5 w-5" />
                       ) : (
@@ -272,34 +254,22 @@ export function ResetPasswordForm() {
 
                 <Button
                   type="submit"
-                  className="w-full h-12 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-0.5 rounded-xl group"
+                  className="h-12 w-full rounded-xl text-base font-semibold cta-primary"
                   disabled={isLoading}>
-                  {isLoading ? (
-                    <div className="flex items-center gap-2">
-                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                      Resetting Password...
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      Reset Password
-                    </div>
-                  )}
+                  {isLoading ? 'Resetting Password...' : 'Reset Password'}
                 </Button>
               </form>
             </CardContent>
 
-            <CardFooter className="flex justify-center pt-6 border-t border-gray-200/50 relative z-20">
-              <div className="flex flex-col gap-3 w-full">
-                <Link href="/login" className="w-full relative z-30">
-                  <Button variant="ghost" className="w-full cursor-pointer">
-                    <ArrowLeft className="h-4 w-4 mr-2" />
-                    Back to Login
-                  </Button>
-                </Link>
-              </div>
+            <CardFooter className="relative z-20 flex justify-center border-t border-border/50 px-6 py-6 sm:px-10">
+              <Link href="/login" className="w-full">
+                <Button variant="ghost" className="h-11 w-full cursor-pointer rounded-xl">
+                  <ArrowLeft className="mr-2 h-4 w-4" />
+                  Back to Login
+                </Button>
+              </Link>
             </CardFooter>
           </Card>
-        </div>
       </div>
     </div>
   );

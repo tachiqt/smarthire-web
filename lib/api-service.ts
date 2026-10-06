@@ -1,10 +1,14 @@
 import axios from 'axios';
 import { jwtDecode } from 'jwt-decode';
+import { toast } from 'sonner';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+/** Resume/PDS AI parsing often exceeds 30s */
+const AI_REQUEST_TIMEOUT_MS = 180000;
 
 const api = axios.create({
   baseURL: API_URL,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json'
   }
@@ -42,16 +46,31 @@ api.interceptors.request.use(config => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  if (API_URL.includes('ngrok-free.dev') || API_URL.includes('ngrok.io')) {
+    config.headers['ngrok-skip-browser-warning'] = 'true';
+  }
   return config;
 });
 
-// Add response interceptor to handle 401 Unauthorized
+// Add response interceptor to handle 401 Unauthorized and 429 rate limits
 api.interceptors.response.use(
   response => response,
   error => {
+    if (error.response?.status === 429) {
+      const retryAfter = error.response.data?.retryAfterSeconds;
+      const message =
+        typeof retryAfter === 'number' && retryAfter > 0
+          ? `Too many requests. Please wait ${retryAfter} seconds and try again.`
+          : 'Too many requests. Please wait a moment and try again.';
+      toast.error(message);
+    }
+
     if (error.response && error.response.status === 401) {
-      authAPI.logout();
-      // window.location.href = '/login?expired=1';
+      const url = String(error.config?.url || '');
+      // Don't wipe the session on expected unauthenticated probes.
+      if (!url.includes('/auth/login') && !url.includes('/auth/google')) {
+        authAPI.logout();
+      }
     }
     return Promise.reject(error);
   }
@@ -69,9 +88,40 @@ export const authAPI = {
     if (response.data.token) {
       localStorage.setItem('token', response.data.token);
       localStorage.setItem('user', JSON.stringify(response.data.user));
+      document.cookie = `token=${encodeURIComponent(response.data.token)}; path=/; SameSite=Lax`;
       setAutoLogout(response.data.token);
     }
     return response.data;
+  },
+
+  googleLogin: async (credential: string, password?: string) => {
+    const body: { credential: string; password?: string } = { credential };
+    if (password) body.password = password;
+
+    const maxAttempts = 3;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const response = await api.post('/auth/google', body);
+        if (response.data.token) {
+          localStorage.setItem('token', response.data.token);
+          localStorage.setItem('user', JSON.stringify(response.data.user));
+          document.cookie = `token=${encodeURIComponent(response.data.token)}; path=/; SameSite=Lax`;
+          setAutoLogout(response.data.token);
+        }
+        return response.data;
+      } catch (error: any) {
+        lastError = error;
+        const status = error?.response?.status;
+        // Cold-start race: API up before Firestore — brief retry helps.
+        if (status === 503 && attempt < maxAttempts) {
+          await new Promise(r => setTimeout(r, 800 * attempt));
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw lastError;
   },
 
   register: async (userData: any) => {
@@ -79,14 +129,21 @@ export const authAPI = {
     if (response.data.token) {
       localStorage.setItem('token', response.data.token);
       localStorage.setItem('user', JSON.stringify(response.data.user));
+      document.cookie = `token=${encodeURIComponent(response.data.token)}; path=/; SameSite=Lax`;
       setAutoLogout(response.data.token);
     }
+    return response.data;
+  },
+
+  resendVerification: async (email: string) => {
+    const response = await api.post('/auth/resend-verification', { email });
     return response.data;
   },
 
   logout: () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    document.cookie = 'token=; path=/; Max-Age=0; SameSite=Lax';
     if (logoutTimer) {
       clearTimeout(logoutTimer);
       logoutTimer = null;
@@ -108,6 +165,7 @@ export const authAPI = {
       if (exp && Date.now() >= exp * 1000) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
+        document.cookie = 'token=; path=/; Max-Age=0; SameSite=Lax';
         if (logoutTimer) {
           clearTimeout(logoutTimer);
           logoutTimer = null;
@@ -115,10 +173,13 @@ export const authAPI = {
         return false;
       }
       setAutoLogout(token); // Refresh auto-logout timer on check
+      // Keep middleware cookie in sync for existing localStorage sessions
+      document.cookie = `token=${encodeURIComponent(token)}; path=/; SameSite=Lax`;
       return true;
     } catch {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
+      document.cookie = 'token=; path=/; Max-Age=0; SameSite=Lax';
       if (logoutTimer) {
         clearTimeout(logoutTimer);
         logoutTimer = null;
@@ -162,7 +223,21 @@ export const jobAPI = {
     return response.data;
   },
 
+  getEmployerJobs: async (params = {}) => {
+    const token = authAPI.getToken();
+    const response = await api.get('/jobs/employer/mine', {
+      params,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+
   getJobById: async (id: string) => {
+    if (!id || !/^[a-fA-F0-9]{24}$/.test(id)) {
+      throw new Error('Invalid job ID');
+    }
     const response = await api.get(`/jobs/${id}`);
     return response.data;
   },
@@ -192,11 +267,12 @@ export const jobAPI = {
     return response.data;
   },
 
-  // Job Recommendations API
+  // Job Recommendations API (supports refresh=true to bypass cache)
   getJobRecommendations: async (params = {}) => {
     const token = authAPI.getToken();
     const response = await api.get('/jobs/recommendations', {
       params,
+      timeout: AI_REQUEST_TIMEOUT_MS,
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {})
       }
@@ -262,11 +338,11 @@ export const careerPathAPI = {
     return response.data;
   },
 
-  startCareerPath: async (careerPathId: string) => {
+  startCareerPath: async (careerPathId: string, pathPayload?: any) => {
     const token = authAPI.getToken();
     const response = await api.post(
       `/career-paths/${careerPathId}/start`,
-      {},
+      pathPayload ? { path: pathPayload } : {},
       {
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -351,10 +427,63 @@ export const careerPathAPI = {
   }
 };
 
+// Job matching / success prediction
+export const matchingAPI = {
+  getMatchingJobs: async (
+    limit = 6,
+    options: { refresh?: boolean; page?: number } = {}
+  ) => {
+    const token = authAPI.getToken();
+    const response = await api.get('/matching/jobs', {
+      params: {
+        limit,
+        page: options.page || 1,
+        ...(options.refresh ? { refresh: true } : {})
+      },
+      timeout: AI_REQUEST_TIMEOUT_MS,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+
+  getMatchingApplicants: async (jobId: string, limit = 10) => {
+    const token = authAPI.getToken();
+    const response = await api.get(`/matching/applicants/${jobId}`, {
+      params: { limit },
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+
+  getMatchScore: async (jobId: string, applicantId: string) => {
+    const token = authAPI.getToken();
+    const response = await api.get(`/matching/score/${jobId}/${applicantId}`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  }
+};
+
 // Company API calls
 export const companyAPI = {
-  getCompanies: async () => {
-    const response = await api.get('/companies');
+  getCompanies: async (params = {}) => {
+    const response = await api.get('/companies', { params });
+    return response.data;
+  },
+
+  getMyCompany: async () => {
+    const token = authAPI.getToken();
+    const response = await api.get('/companies/mine', {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
     return response.data;
   },
 
@@ -370,6 +499,19 @@ export const companyAPI = {
 
   updateCompany: async (id: string, companyData: any) => {
     const response = await api.put(`/companies/${id}`, companyData);
+    return response.data;
+  },
+
+  uploadLogo: async (id: string, file: File) => {
+    const formData = new FormData();
+    formData.append('logo', file);
+    const token = authAPI.getToken();
+    const response = await api.post(`/companies/${id}/logo`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
     return response.data;
   },
 
@@ -435,14 +577,26 @@ export const companyAPI = {
   fixScoringConfigs: async () => {
     const response = await api.post('/companies/fix-scoring-configs');
     return response.data;
+  },
+
+  resetEmployerPassword: async (id: string, password?: string) => {
+    const response = await api.post(`/companies/${id}/reset-password`, {
+      ...(password ? { password } : {})
+    });
+    return response.data;
   }
 };
 
 // Category API calls
 export const categoryAPI = {
-  getCategories: async () => {
-    const response = await api.get('/categories');
-    return response.data;
+  getCategories: async (params = {}) => {
+    const response = await api.get('/categories', { params });
+    const data = response.data;
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.categories)) return data.categories;
+    if (Array.isArray(data?.data)) return data.data;
+    if (Array.isArray(data?.items)) return data.items;
+    return [];
   },
 
   getCategory: async (id: string) => {
@@ -458,6 +612,11 @@ export const categoryAPI = {
 
 // User API calls
 export const userAPI = {
+  getProfile: async () => {
+    const response = await api.get('/users/profile');
+    return response.data;
+  },
+
   getUserById: async (id: string) => {
     const response = await api.get(`/users/${id}`);
     return response.data;
@@ -477,9 +636,18 @@ export const userAPI = {
     return response.data;
   },
 
-  uploadProfilePicture: async (formData: FormData) => {
+  uploadProfilePicture: async (fileOrFormData: File | FormData) => {
+    const formData =
+      fileOrFormData instanceof FormData
+        ? fileOrFormData
+        : (() => {
+            const fd = new FormData();
+            fd.append('picture', fileOrFormData);
+            return fd;
+          })();
     const response = await api.post('/users/profile/picture', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000
     });
     return response.data;
   },
@@ -498,7 +666,11 @@ export const userAPI = {
 
 // Document API calls
 export const documentAPI = {
-  uploadDocument: async (file: File, type: string) => {
+  uploadDocument: async (
+    file: File,
+    type: string,
+    onProgress?: (percent: number) => void
+  ) => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('type', type);
@@ -507,6 +679,12 @@ export const documentAPI = {
       headers: {
         'Content-Type': 'multipart/form-data',
         ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      timeout: AI_REQUEST_TIMEOUT_MS,
+      onUploadProgress: event => {
+        if (onProgress && event.total) {
+          onProgress(Math.round((event.loaded * 100) / event.total));
+        }
       }
     });
     return response.data;
@@ -581,7 +759,8 @@ export const documentAPI = {
       {
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {})
-        }
+        },
+        timeout: AI_REQUEST_TIMEOUT_MS
       }
     );
     return response.data;
@@ -638,8 +817,41 @@ export const documentAPI = {
     const response = await api.get(`/documents/resume/${documentId}`, {
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {})
-      }
+      },
+      timeout: AI_REQUEST_TIMEOUT_MS,
+      validateStatus: status => (status >= 200 && status < 300) || status === 202
     });
+    return response.data;
+  },
+
+  // Fill profile (experience / education / certifications / summary) from resume AI parse
+  applyResumeToProfile: async (documentId: string) => {
+    const token = authAPI.getToken();
+    const response = await api.post(
+      `/documents/resume/${documentId}/apply-to-profile`,
+      {},
+      {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
+      }
+    );
+    return response.data;
+  },
+
+  // Force OpenAI to re-parse / rebuild ATS resume
+  reprocessResume: async (documentId: string) => {
+    const token = authAPI.getToken();
+    const response = await api.post(
+      `/documents/resume/${documentId}/reprocess`,
+      {},
+      {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        timeout: AI_REQUEST_TIMEOUT_MS
+      }
+    );
     return response.data;
   }
 };
@@ -684,6 +896,36 @@ export const applicationAPI = {
     });
     return response.data;
   },
+  updateApplicationStatus: async (
+    id: string,
+    data: {
+      status: string;
+      notes?: string;
+      interviewDate?: string;
+      interviewLocation?: string;
+      interviewType?: string;
+      rejectionReason?: string;
+    }
+  ) => {
+    const token = authAPI.getToken();
+    const response = await api.patch(`/applications/${id}/status`, data, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+  getApplicationCountsByJob: async (jobIds: string[]) => {
+    if (!jobIds.length) return { counts: {} };
+    const token = authAPI.getToken();
+    const response = await api.get('/applications/counts-by-job', {
+      params: { jobIds: jobIds.join(',') },
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
   exportJobApplicants: async (jobId: string, format = 'csv') => {
     const token = authAPI.getToken();
     const response = await api.get(`/applications/export/job/${jobId}`, {
@@ -717,6 +959,76 @@ export const applicationAPI = {
         Accept: format === 'csv' ? 'text/csv' : 'application/json'
       },
       responseType: format === 'csv' ? 'blob' : 'json'
+    });
+    return response.data;
+  }
+};
+
+// Analytics API (admin)
+export const analyticsAPI = {
+  getAdminHome: async () => {
+    const token = authAPI.getToken();
+    const response = await api.get('/analytics/admin-home', {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+
+  getDashboard: async () => {
+    const token = authAPI.getToken();
+    const response = await api.get('/analytics/dashboard', {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+
+  getCharts: async () => {
+    const token = authAPI.getToken();
+    const response = await api.get('/analytics/charts', {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+
+  getBreakdown: async () => {
+    const token = authAPI.getToken();
+    const response = await api.get('/analytics/breakdown', {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
+    return response.data;
+  },
+
+  getInsights: async (breakdown: unknown) => {
+    const token = authAPI.getToken();
+    const response = await api.post(
+      '/analytics/insights',
+      { breakdown },
+      {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
+      }
+    );
+    return response.data as {
+      insights: Record<string, string>;
+      source: 'openai' | 'rules';
+    };
+  },
+
+  getSidebarStats: async () => {
+    const token = authAPI.getToken();
+    const response = await api.get('/stats/sidebar', {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
     });
     return response.data;
   }
